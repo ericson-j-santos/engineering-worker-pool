@@ -1,0 +1,53 @@
+name: EWP61 protected ingress bootstrap
+run-name: EWP61 bootstrap ${{ inputs.dispatch_key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      dispatch_key:
+        description: SHA-256 idempotency key; never authorization
+        required: true
+        type: string
+      expected_sha:
+        description: Exact authorized head of the protected candidate ref
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ewp61-ingress-${{ inputs.dispatch_key }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      DISPATCH_KEY: ${{ inputs.dispatch_key }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      CURRENT_REPOSITORY: ${{ github.repository }}
+      CURRENT_REPOSITORY_ID: ${{ github.repository_id }}
+      CURRENT_OWNER_ID: ${{ github.repository_owner_id }}
+      CURRENT_ACTOR: ${{ github.actor }}
+      CURRENT_ACTOR_ID: ${{ github.actor_id }}
+      CURRENT_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      CURRENT_EVENT: ${{ github.event_name }}
+      CURRENT_REF: ${{ github.ref }}
+      CURRENT_SHA: ${{ github.sha }}
+      CURRENT_WORKFLOW_REF: ${{ github.workflow_ref }}
+      CURRENT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CURRENT_ATTEMPT: ${{ github.run_attempt }}
+      CURRENT_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Checkout exact bootstrap
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Dispatch once through the repository GITHUB_TOKEN
+        run: python scripts/ewp61_dispatch_bootstrap.py
