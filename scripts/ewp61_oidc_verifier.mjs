@@ -82,12 +82,14 @@ export function verifyOidcJwt({ token, discovery, jwks, expected, nowSeconds }) 
     exactString(claims[name], value, name);
   }
 
-  const now = Number(nowSeconds);
-  const iat = Number(claims.iat);
-  const nbf = Number(claims.nbf);
-  const exp = Number(claims.exp);
-  if (![now, iat, nbf, exp].every(Number.isFinite)) throw new Error("time_invalid");
-  if (iat > now + 60 || nbf > now + 60 || exp <= now || exp - iat > 900) {
+  const now = nowSeconds;
+  const { iat, nbf, exp } = claims;
+  // Require integral NumericDates; do not coerce claims into numbers.
+  if (![now, iat, nbf, exp].every((value) => Number.isSafeInteger(value) && value > 0)) {
+    throw new Error("time_invalid");
+  }
+  if (iat >= exp || nbf >= exp || iat > now + 60 || nbf > now + 60
+      || exp <= now || exp - iat > 900) {
     throw new Error("time_invalid");
   }
   return Object.freeze({

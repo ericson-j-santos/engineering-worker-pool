@@ -97,3 +97,17 @@ test("rejects an untrusted discovery document", () => {
 test("rejects an ambiguous signing key", () => {
   assert.throws(() => verify(jwt(), { jwks: { keys: [jwk, jwk] } }), /jwk_invalid/);
 });
+
+// Additional negative contract: signed test tokens must have coherent NumericDates.
+for (const [label, patch] of [
+  ["null iat", {iat:null}],
+  ["null nbf", {nbf:null}],
+  ["string iat", {iat:String(now-10)}],
+  ["string nbf", {nbf:String(now-10)}],
+  ["string exp", {exp:String(now+590)}],
+  ["fractional iat", {iat:now-10.5}],
+  ["expiration before issuance", {iat:now+30,exp:now+1}],
+  ["not-before after expiration", {nbf:now+30,exp:now+1}],
+]) {
+  test(`temporal contract rejects ${label}`, () => assert.throws(() => verify(jwt(claims(patch))), /time_invalid/));
+}
