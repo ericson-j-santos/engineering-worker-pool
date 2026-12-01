@@ -35,6 +35,19 @@ LENOVO_CHECKOUT_PATHS = (LENOVO_CHECKOUT_WORKFLOW, LENOVO_CHECKOUT_TEST)
 LENOVO_CHECKOUT_BUILDER_COMMANDS = ("lenovo.checkout.build",)
 LENOVO_CHECKOUT_VALIDATOR_COMMANDS = ("lenovo.checkout.validate",)
 
+# Fixed bootstrap profile for the already reproduced Runtime Platform #147
+# checkout repair. This admits only the existing workflow file at the exact
+# affected Runtime base; execution authority, model identity and GitHub writes
+# remain host-injected capabilities of NativeOneShotExecutor.
+RUNTIME147_CHECKOUT_PROFILE = "runtime147.checkout_longpaths.repair.v1"
+RUNTIME147_CHECKOUT_REPOSITORY = LENOVO_CHECKOUT_REPOSITORY
+RUNTIME147_CHECKOUT_BASE_SHA = "1ae2773bea5ffc8dba603d8ae3c07137ce345017"
+RUNTIME147_RULES_SHA = "58dcd4200f412a866278027ba9e433439a03f3b3"
+RUNTIME147_CHECKOUT_WORKFLOW = ".github/workflows/dedicated-runtime-runner-e2e.yml"
+RUNTIME147_CHECKOUT_PATHS = (RUNTIME147_CHECKOUT_WORKFLOW,)
+RUNTIME147_CHECKOUT_BUILDER_COMMANDS = ("runtime147.checkout_longpaths.build",)
+RUNTIME147_CHECKOUT_VALIDATOR_COMMANDS = ("runtime147.checkout_longpaths.validate",)
+
 
 class NativeExecutorBlocked(RuntimeError):
     """Closed, non-sensitive failure code."""
@@ -58,8 +71,13 @@ def _safe_path(value: str, *, adapter_id: str | None = None) -> str:
     path = PurePosixPath(value)
     _need(not path.is_absolute() and "\\" not in value and ".." not in path.parts,
           "manifest_path_traversal")
-    # No general dotfile exemption. One literal path requires the fixed profile.
-    if value == LENOVO_CHECKOUT_WORKFLOW and adapter_id == LENOVO_CHECKOUT_PROFILE:
+    # No general dotfile exemption. Literal workflow paths require their exact
+    # fixed profile; neither profile grants access to another workflow.
+    fixed_workflow = {
+        LENOVO_CHECKOUT_PROFILE: LENOVO_CHECKOUT_WORKFLOW,
+        RUNTIME147_CHECKOUT_PROFILE: RUNTIME147_CHECKOUT_WORKFLOW,
+    }.get(adapter_id)
+    if value == fixed_workflow:
         return value
     _need(all(part not in ("", ".") and not part.startswith(".") for part in path.parts),
           "manifest_path_hidden")
@@ -103,6 +121,12 @@ class AdapterDescriptor:
                   and validator_commands == LENOVO_CHECKOUT_VALIDATOR_COMMANDS,
                   "lenovo_adapter_commands")
             _need(self.roles == ("builder", "validator"), "lenovo_adapter_roles")
+        if self.adapter_id == RUNTIME147_CHECKOUT_PROFILE:
+            _need(paths == RUNTIME147_CHECKOUT_PATHS, "runtime147_adapter_paths")
+            _need(builder_commands == RUNTIME147_CHECKOUT_BUILDER_COMMANDS
+                  and validator_commands == RUNTIME147_CHECKOUT_VALIDATOR_COMMANDS,
+                  "runtime147_adapter_commands")
+            _need(self.roles == ("builder", "validator"), "runtime147_adapter_roles")
         for commands in (builder_commands, validator_commands):
             _need(commands == tuple(sorted(set(commands)))
                   and all(NAME.fullmatch(key) for key in commands), "adapter_commands")
@@ -134,6 +158,13 @@ LENOVO_CHECKOUT_DESCRIPTOR = AdapterDescriptor(
     allowed_paths=LENOVO_CHECKOUT_PATHS,
     builder_commands=LENOVO_CHECKOUT_BUILDER_COMMANDS,
     validator_commands=LENOVO_CHECKOUT_VALIDATOR_COMMANDS,
+)
+
+RUNTIME147_CHECKOUT_DESCRIPTOR = AdapterDescriptor(
+    adapter_id=RUNTIME147_CHECKOUT_PROFILE,
+    allowed_paths=RUNTIME147_CHECKOUT_PATHS,
+    builder_commands=RUNTIME147_CHECKOUT_BUILDER_COMMANDS,
+    validator_commands=RUNTIME147_CHECKOUT_VALIDATOR_COMMANDS,
 )
 
 
@@ -183,6 +214,14 @@ class TaskManifest:
                   "lenovo_manifest_repository")
             _need(tuple(sorted(value.before_sha256)) == LENOVO_CHECKOUT_PATHS,
                   "lenovo_manifest_paths")
+        if value.adapter_id == RUNTIME147_CHECKOUT_PROFILE:
+            _need(value.repository == RUNTIME147_CHECKOUT_REPOSITORY,
+                  "runtime147_manifest_repository")
+            _need(value.base_sha == RUNTIME147_CHECKOUT_BASE_SHA
+                  and value.workspace_sha == RUNTIME147_CHECKOUT_BASE_SHA,
+                  "runtime147_manifest_base")
+            _need(tuple(sorted(value.before_sha256)) == RUNTIME147_CHECKOUT_PATHS,
+                  "runtime147_manifest_paths")
         return value
 
 
