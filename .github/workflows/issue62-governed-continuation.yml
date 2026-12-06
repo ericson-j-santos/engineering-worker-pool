@@ -53,6 +53,9 @@ jobs:
       # This checkout pins workflow code, never an untrusted task source SHA.
       # The task base SHA is checked independently against canonical API state.
       EWP_CHECKED_OUT_SHA: ${{ github.sha }}
+      # Only a broker-verified receipt is allowed; no token enters the job.
+      EWP_CAS_GRANT_FILE: ${{ vars.EWP_CAS_GRANT_FILE }}
+      EWP_CAS_EXPECTED_HOST: DESKTOP-PDQK954
     steps:
       - name: Checkout trusted workflow code SHA
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -65,5 +68,7 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Validate temporary CAS read admission
+        run: python -B scripts/issue62_cas_read_admission.py
       - name: Validate continuation gate
         run: python -B scripts/issue62_continuation_gate.py
