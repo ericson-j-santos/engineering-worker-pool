@@ -56,7 +56,7 @@ def main() -> int:
         or receipt.get("base_sha") != expected_sha
         or not SHA40.fullmatch(expected_sha)
         or receipt.get("credential_source") not in {"github_app", "oidc_broker"}
-        or receipt.get("authorization_id") is not str
+        or type(receipt.get("authorization_id")) is not str
         or not receipt.get("authorization_id")
         or receipt.get("issued_at") is not int
         or receipt.get("expires_at") is not int
