@@ -241,9 +241,12 @@ def test_workflow_preserves_guards_and_uses_real_e2e():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text()
     assert "scripts/local_worker_e2e.py" in workflow
-    assert "-e OLLAMA_NO_CLOUD=1" in workflow
-    assert "127.0.0.1:11434:11434" in workflow
-    assert "ollama/ollama:0.34.3@sha256:" in workflow
+    native = (root / "scripts/ci_native_ollama.sh").read_text()
+    assert "bash scripts/ci_native_ollama.sh start" in workflow
+    assert "OLLAMA_NO_CLOUD=1" in native
+    assert "OLLAMA_HOST=127.0.0.1:11434" in native
+    assert "version=0.34.3" in native
+    assert "docker run" not in workflow and "docker exec" not in workflow
     assert "contents: write" not in workflow and "secrets." not in workflow
     assert "self-hosted" not in workflow and "schedule:" not in workflow
     script = (root / "scripts/local_worker_e2e.py").read_text()
