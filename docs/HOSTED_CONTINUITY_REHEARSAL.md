@@ -3,7 +3,7 @@
 ## Escopo e limite
 
 O workflow `hosted-continuity-rehearsal.yml` usa dois jobs hospedados separados,
-cada um em um contêiner `python:3.12.15-bookworm`, e uma tarefa descartável
+cada um com Python nativo 3.12.15, sem Docker, e uma tarefa descartável
 `example/hosted-continuity-rehearsal`. Reutiliza `WorkerPoolStore` sem modificar
 o serviço instalado, a fila do TODO Global, as tasks ReqSys ou o transporte S3.
 
@@ -22,8 +22,8 @@ primeiro job, não no coordenador nem em um serviço de produção.
    a política POSIX. Seu conteúdo deve coincidir integralmente com a revisão
    aprovada, sem gerar ou flexibilizar uma política para o ensaio.
 2. Usar o checkout transitório em `GITHUB_WORKSPACE`, a governança em
-   `.rehearsal-rules` e a política canônica desse checkout. Cada contêiner tem
-   `/workspace` próprio, `REQSYS_WORKSPACE_ROOT=/workspace`, estado em
+   `.rehearsal-rules` e a política canônica desse checkout. Cada runner hospedado
+   reserva um `/workspace` novo e privado antes do ensaio, `REQSYS_WORKSPACE_ROOT=/workspace`, estado em
    `/workspace/.reqsys-command-gateway-posix` e worktrees reservados sob
    `/workspace/.chatgpt-workers`. Executar Session Launcher real, inspeção
    independente e Command Gateway real. Preservar o `GITHUB_SHA` nativo.

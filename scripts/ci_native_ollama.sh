@@ -39,8 +39,8 @@ case "${1:-}" in
     printf '%s\n' "$pid" >"$root/pid"
     for _ in {1..30}; do
       if start="$(identity "$pid")" &&
-         curl -q --noproxy '*' --fail --silent --max-time 2 "http://$OLLAMA_HOST/api/version" |
-           python -c 'import json,sys; assert json.load(sys.stdin)["version"] == sys.argv[1]' "$version"; then
+         version_json="$(curl -q --noproxy '*' --fail --silent --max-time 2 "http://$OLLAMA_HOST/api/version")" &&
+         python -c 'import json,sys; raise SystemExit(json.load(sys.stdin).get("version") != sys.argv[1])' "$version" <<<"$version_json"; then
         printf '%s\n' "$start" >"$root/start"
         printf 'OLLAMA_HOST=%s\nOLLAMA_NO_CLOUD=1\n' "$OLLAMA_HOST" >>"$GITHUB_ENV"
         "$bin" pull qwen2.5-coder:1.5b

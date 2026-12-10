@@ -23,7 +23,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 IDENT = re.compile(r"[a-z][a-z0-9_]{0,40}")
 MODEL = "qwen2.5-coder:1.5b"
 OLLAMA_URL = "http://127.0.0.1:11434"
-CONTAINER = "worker-pool-local-code"
+PROC_ROOT = Path("/proc")
 NODES = (
     ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp, ast.Call,
     ast.Name, ast.Load, ast.Constant, ast.Add, ast.Sub, ast.Mult,
@@ -312,15 +312,80 @@ class LocalOllama:
 
     @staticmethod
     def no_cloud() -> None:
-        raw = process(["docker", "inspect", "--format", "{{json .Config.Env}}", CONTAINER],
-                      Path.cwd())
+        """Independently bind local-only settings to the process serving the CI port."""
         try:
-            values = json.loads(raw)
-        except ValueError:
-            raise WorkerBlocked("runtime_configuration_json") from None
-        require(isinstance(values, list)
-                and [s for s in values if isinstance(s, str) and s.startswith("OLLAMA_NO_CLOUD=")]
-                == ["OLLAMA_NO_CLOUD=1"], "cloud_not_disabled")
+            temp = Path(os.environ.get("RUNNER_TEMP", ""))
+            run = os.environ.get("GITHUB_RUN_ID", "")
+            attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+            require(temp.is_absolute() and re.fullmatch(r"[0-9]+", run) is not None
+                    and re.fullmatch(r"[0-9]+", attempt) is not None,
+                    "native_runtime_context")
+            root = temp / f"worker-pool-ollama-{run}-{attempt}"
+            require(os.environ.get("CI_NATIVE_OLLAMA_ROOT") == str(root)
+                    and root.is_dir() and not root.is_symlink()
+                    and root.resolve(strict=True) == root,
+                    "native_runtime_root")
+            pid_file, start_file = root / "pid", root / "start"
+            require(all(p.is_file() and not p.is_symlink() for p in (pid_file, start_file)),
+                    "native_runtime_receipt")
+            pid = pid_file.read_text(encoding="ascii").strip()
+            started = start_file.read_text(encoding="ascii").strip()
+            require(re.fullmatch(r"[1-9][0-9]*", pid) is not None
+                    and re.fullmatch(r"[1-9][0-9]*", started) is not None,
+                    "native_runtime_receipt")
+            binary = root / "dist/bin/ollama"
+            require(binary.is_file() and not binary.is_symlink()
+                    and binary.resolve(strict=True) == binary,
+                    "native_runtime_binary")
+            live = PROC_ROOT / pid
+
+            def same_process() -> None:
+                record = (live / "stat").read_text(encoding="ascii")
+                prefix, close, fields = record.rpartition(")")
+                columns = fields.split()
+                require(bool(close) and prefix.startswith(pid + " (")
+                        and len(columns) > 19 and columns[19] == started
+                        and os.readlink(live / "exe") == str(binary),
+                        "native_runtime_identity")
+
+            same_process()
+            require((live / "cmdline").read_bytes().split(b"\0")
+                    == [os.fsencode(binary), b"serve", b""], "native_runtime_command")
+            observed = (live / "environ").read_bytes().split(b"\0")
+            for key, value in {
+                b"OLLAMA_NO_CLOUD": b"1",
+                b"OLLAMA_HOST": b"127.0.0.1:11434",
+                b"OLLAMA_MODELS": os.fsencode(root / "models"),
+                b"HOME": os.fsencode(root / "home"),
+            }.items():
+                require([entry for entry in observed if entry.startswith(key + b"=")]
+                        == [key + b"=" + value], "native_runtime_configuration")
+
+            # /proc/net/tcp uses little-endian IPv4 on the pinned x86_64 runner.
+            # Reject wildcard/IPv6 listeners and bind the exact socket to this PID.
+            listeners = []
+            for table in ("tcp", "tcp6"):
+                for line in (PROC_ROOT / "net" / table).read_text(encoding="ascii").splitlines()[1:]:
+                    fields = line.split()
+                    require(len(fields) >= 10, "native_runtime_listener")
+                    if fields[3] == "0A" and fields[1].endswith(":2CAA"):
+                        listeners.append((table, fields[1], fields[9]))
+            require(len(listeners) == 1 and listeners[0][:2] == ("tcp", "0100007F:2CAA")
+                    and re.fullmatch(r"[1-9][0-9]*", listeners[0][2]) is not None,
+                    "native_runtime_listener")
+            socket_link = "socket:[" + listeners[0][2] + "]"
+            owns_socket = False
+            for fd in (live / "fd").iterdir():
+                try:
+                    if os.readlink(fd) == socket_link:
+                        owns_socket = True
+                        break
+                except FileNotFoundError:
+                    continue  # The daemon can close an unrelated FD while we read.
+            require(owns_socket, "native_runtime_listener_owner")
+            same_process()
+        except (OSError, UnicodeError, ValueError):
+            raise WorkerBlocked("native_runtime_readback_unavailable") from None
 
     @staticmethod
     def request(client: httpx.Client, method: str, path: str, **kwargs: Any) -> dict:

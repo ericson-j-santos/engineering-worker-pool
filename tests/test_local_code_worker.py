@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -191,16 +192,87 @@ def test_validator_independently_rejects_bad_sources(bad):
         worker.check_source(bad, make_task())
 
 
-@pytest.mark.parametrize("values", [[], ["OLLAMA_NO_CLOUD=0"],
-                                   ["OLLAMA_NO_CLOUD=1", "OLLAMA_NO_CLOUD=0"], None])
-def test_provider_requires_effective_no_cloud_config(monkeypatch, values):
-    monkeypatch.setattr(worker, "process", lambda *_: json.dumps(values))
+@pytest.fixture
+def native_runtime(tmp_path, monkeypatch):
+    root = tmp_path / "worker-pool-ollama-123-1"
+    binary = root / "dist/bin/ollama"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    proc = tmp_path / "proc"
+    live = proc / "456"
+    (live / "fd").mkdir(parents=True)
+    (proc / "net").mkdir()
+    (live / "exe").symlink_to(binary)
+    (live / "cmdline").write_bytes(os.fsencode(binary) + b"\0serve\0")
+    (live / "stat").write_text("456 (ollama) " + " ".join(["S", *(["0"] * 18), "987"]))
+    (live / "environ").write_bytes(b"\0".join((
+        b"OLLAMA_NO_CLOUD=1", b"OLLAMA_HOST=127.0.0.1:11434",
+        b"OLLAMA_MODELS=" + os.fsencode(root / "models"),
+        b"HOME=" + os.fsencode(root / "home"), b"")))
+    (root / "pid").write_text("456\n")
+    (root / "start").write_text("987\n")
+    (proc / "net/tcp").write_text(
+        "sl local_address rem_address st tx_queue rx_queue tr uid timeout inode\n"
+        "0: 0100007F:2CAA 00000000:0000 0A 0:0 0:0 0 0 0 54321\n")
+    (proc / "net/tcp6").write_text("sl local_address rem_address st\n")
+    (live / "fd/7").symlink_to("socket:[54321]")
+    monkeypatch.setattr(worker, "PROC_ROOT", proc)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("CI_NATIVE_OLLAMA_ROOT", str(root))
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    return root, proc, live
+
+
+def test_no_cloud_positive_runtime_readback(native_runtime):
+    worker.LocalOllama.no_cloud()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing_root", "reused_pid", "wrong_binary", "wrong_command", "cloud_on",
+    "cloud_duplicate", "wrong_model_dir", "other_listener", "wildcard_listener",
+    "ipv6_listener", "process_gone", "forged_receipt",
+])
+def test_native_provider_fails_closed(native_runtime, monkeypatch, fault):
+    root, proc, live = native_runtime
+    if fault == "missing_root":
+        monkeypatch.delenv("CI_NATIVE_OLLAMA_ROOT")
+    elif fault == "reused_pid":
+        (root / "start").write_text("988\n")
+    elif fault == "wrong_binary":
+        (live / "exe").unlink()
+        (live / "exe").symlink_to("/usr/bin/true")
+    elif fault == "wrong_command":
+        (live / "cmdline").write_bytes(b"ollama\0pull\0")
+    elif fault in {"cloud_on", "cloud_duplicate", "wrong_model_dir"}:
+        path = live / "environ"
+        env = path.read_bytes()
+        if fault == "cloud_on":
+            env = env.replace(b"OLLAMA_NO_CLOUD=1", b"OLLAMA_NO_CLOUD=0")
+        elif fault == "cloud_duplicate":
+            env += b"OLLAMA_NO_CLOUD=0\0"
+        else:
+            env = env.replace(b"/models\0", b"/other\0")
+        path.write_bytes(env)
+    elif fault == "other_listener":
+        (live / "fd/7").unlink()
+    elif fault == "wildcard_listener":
+        path = proc / "net/tcp"
+        path.write_text(path.read_text().replace("0100007F", "00000000"))
+    elif fault == "ipv6_listener":
+        with (proc / "net/tcp6").open("a") as out:
+            out.write("0: 00000000000000000000000000000000:2CAA 0:0 0A 0:0 0:0 0 0 0 9123\n")
+    elif fault == "forged_receipt":
+        (root / "start").rename(root / "copied")
+        (root / "start").symlink_to(root / "copied")
+    else:
+        (live / "stat").unlink()
     with pytest.raises(worker.WorkerBlocked):
         worker.LocalOllama.no_cloud()
 
 
 def test_provider_real_contract_with_synthetic_http(monkeypatch):
-    monkeypatch.setattr(worker, "process", lambda *_: '["OLLAMA_NO_CLOUD=1"]')
+    monkeypatch.setattr(worker.LocalOllama, "no_cloud", staticmethod(lambda: None))
     calls = []
     def handler(request):
         calls.append(request.url.path)
@@ -267,16 +339,6 @@ def test_independent_validator_rejects_invalid_code_on_disk(checkout):
     (repo / task["path"]).write_text(BASELINE)
     with pytest.raises(worker.WorkerBlocked):
         worker.validate_independently(repo, task, state)
-
-
-def test_no_cloud_positive_runtime_readback(monkeypatch):
-    observed = []
-    def inspect(argv, cwd, timeout=15):
-        observed.append(argv)
-        return '["PATH=/usr/bin","OLLAMA_NO_CLOUD=1"]'
-    monkeypatch.setattr(worker, "process", inspect)
-    worker.LocalOllama.no_cloud()
-    assert observed == [["docker", "inspect", "--format", "{{json .Config.Env}}", worker.CONTAINER]]
 
 
 def test_pure_min_max_are_validated_numeric_primitives():
