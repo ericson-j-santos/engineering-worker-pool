@@ -40,9 +40,10 @@ primeiro job, não no coordenador nem em um serviço de produção.
 6. Transmitir cápsula limitada a 128 KiB por output nativo do GitHub Actions.
    Esse transporte de ensaio não implementa `DurableArtifactTransport` e não
    substitui CAS/S3. Não requer bucket, credencial externa ou upload de artifact.
-7. O segundo job exige `RUNNER_NAME` diferente, workspace novo e hashes
-   independentes antes da restauração. Registrar também os hostnames dos
-   contêineres, sem tratá-los como prova suficiente de runners distintos.
+7. O segundo job exige `RUNNER_NAME` e impressão digital de boot distintos,
+   workspace novo e hashes independentes antes da restauração. O hostname
+   não é usado como identidade: imagens de runner podem repetir esse nome.
+   A impressão digital deriva de `boot_id` e do run/SHA, sem expor o valor bruto.
    O receptor não abre o filesystem do primeiro job.
 8. Reivindicar a mesma tarefa com geração 2, conferir o checkpoint e rejeitar
    uma escrita com geração/tentativa antigas **mesmo usando a identidade e o
