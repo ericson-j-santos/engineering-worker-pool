@@ -57,7 +57,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Preflight exact source identities
+      - name: Verify exact source identities
         shell: bash
         run: |
           set -euo pipefail
