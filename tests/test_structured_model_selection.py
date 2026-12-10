@@ -21,10 +21,12 @@ def test_structured_model_is_separate_and_workflow_is_sequential():
     assert 'MODEL = "qwen2.5-coder:7b"' in provider
     assert "must include def" in provider
     assert "Do not output tests or Markdown" in provider
-    assert pipeline.index("run: python scripts/local_worker_e2e.py") < pipeline.index("ollama stop")
-    assert pipeline.index("ollama stop") < pipeline.index("ollama rm")
-    assert pipeline.index("ollama rm") < pipeline.index("ollama pull qwen2.5-coder:7b")
-    assert pipeline.index("ollama pull qwen2.5-coder:7b") < pipeline.index("run: python scripts/structured_worker_e2e.py")
+    native = (base / "scripts/ci_native_ollama.sh").read_text()
+    switch = "bash scripts/ci_native_ollama.sh select-structured"
+    assert pipeline.index("run: python scripts/local_worker_e2e.py") < pipeline.index(switch)
+    assert pipeline.index(switch) < pipeline.index("run: python scripts/structured_worker_e2e.py")
+    assert native.index('"$bin" stop qwen2.5-coder:1.5b') < native.index('"$bin" rm qwen2.5-coder:1.5b')
+    assert native.index('"$bin" rm qwen2.5-coder:1.5b') < native.index('"$bin" pull qwen2.5-coder:7b')
     assert "runs-on: ubuntu-latest" in pipeline
 
 

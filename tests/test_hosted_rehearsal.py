@@ -23,7 +23,7 @@ class CapsuleTests(unittest.TestCase):
                             run_id="12345", run_attempt="1")
         db = b"SQLite format 3\x00" + b"fixture-only"
         artifact = {"stage":"one","result":module.digest(module.PUBLIC_INPUT)}
-        self.value = dict(self.context, schema=module.MAGIC, producer_host="producer-test",
+        self.value = dict(self.context, schema=module.MAGIC, producer_boot_sha256="a" * 64,
                           producer_runner="GitHub Actions producer fixture",
                           task_id="cwp-"+"a"*24, old_generation=1, old_attempt="attempt-one",
                           artifact=artifact, artifact_sha256=module.digest(module.canonical(artifact)),
@@ -80,7 +80,7 @@ class CapsuleTests(unittest.TestCase):
         for generation in (True, "1", 0, 2, None):
             with self.assertRaises(module.RehearsalError):
                 self.decode(dict(self.value, old_generation=generation))
-        for key in ("task_id","old_attempt","producer_host","producer_runner"):
+        for key in ("task_id","old_attempt","producer_boot_sha256","producer_runner"):
             with self.assertRaises(module.RehearsalError):
                 self.decode(dict(self.value, **{key:"unsafe\nidentity"}))
 
@@ -132,16 +132,40 @@ class CapsuleTests(unittest.TestCase):
         self.assertNotIn("requests.", text)
         self.assertIn('TEST_REPOSITORY = "example/hosted-continuity-rehearsal"', text)
 
-    def test_same_runner_rejected_even_with_distinct_container(self):
+    def test_same_runner_or_same_boot_is_rejected_before_restore(self):
         encoded, sha = module.encode_capsule(self.value)
-        with patch.dict(module.os.environ, {
-                "REHEARSAL_CAPSULE": encoded, "REHEARSAL_CAPSULE_SHA256": sha,
-                "RUNNER_NAME": self.value["producer_runner"]}, clear=True), \
-                patch.object(module.socket, "gethostname", return_value="another-container"), \
-                patch.object(module, "work_path") as work:
-            with self.assertRaisesRegex(module.RehearsalError, "distinct_executor_required"):
-                module.resume(self.context)
-            work.assert_not_called()
+        runner = self.value["producer_runner"]
+        boot = self.value["producer_boot_sha256"]
+        for name, fingerprint in ((runner, "b" * 64), ("GitHub Actions 2", boot)):
+            with self.subTest(name=name), patch.dict(module.os.environ, {
+                    "REHEARSAL_CAPSULE": encoded, "REHEARSAL_CAPSULE_SHA256": sha,
+                    "RUNNER_NAME": name}, clear=True), \
+                    patch.object(module, "boot_identity", return_value=fingerprint), \
+                    patch.object(module, "work_path") as work:
+                with self.assertRaisesRegex(module.RehearsalError, "distinct_executor_required"):
+                    module.resume(self.context)
+                work.assert_not_called()
+
+    def test_distinct_runner_and_boot_are_admitted(self):
+        self.assertIsNone(module.require_distinct_executor(
+            self.value, "GitHub Actions 2", "b" * 64))
+
+    def test_kernel_boot_fingerprint_is_run_bound(self):
+        boot = b"01234567-89ab-cdef-0123-456789abcdef\n"
+        with patch.object(module.Path, "read_bytes", return_value=boot):
+            current = module.boot_identity(self.context)
+            self.assertRegex(current, r"^[0-9a-f]{64}$")
+            self.assertNotEqual(current, module.boot_identity(
+                dict(self.context, run_attempt="9")))
+        for invalid in (b"not-a-boot-id", b"00000000-0000-0000-0000-000000000000\n"):
+            with patch.object(module.Path, "read_bytes", return_value=invalid):
+                with self.assertRaisesRegex(module.RehearsalError, "boot_identity_invalid"):
+                    module.boot_identity(self.context)
+
+    def test_boot_fingerprint_unavailable_is_not_admitted(self):
+        with patch.object(module.Path, "read_bytes", side_effect=PermissionError):
+            with self.assertRaisesRegex(module.RehearsalError, "boot_identity_unavailable"):
+                module.boot_identity(self.context)
 
 
 class GovernanceTests(unittest.TestCase):

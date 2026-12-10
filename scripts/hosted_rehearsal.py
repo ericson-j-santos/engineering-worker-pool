@@ -53,7 +53,7 @@ PINNED_RULES_FILES = {
     "scripts/runner_version_preflight.py": (12120, "4ec5f4af67d7b8e5b859d7093241c6bcfa2dee9d9e37ec73f593b9c40784e09f"),
     "scripts/host_health_check.py": (2450, "82a12ed90b8f922fb6a44677b3fcf450c9418ca133e9b45441f3fe798b797b3f"),
 }
-MAGIC = "worker-pool-hosted-rehearsal-v1"
+MAGIC = "worker-pool-hosted-rehearsal-v2"
 MAX_RAW = 2 * 1024 * 1024
 MAX_ENCODED = 128 * 1024
 SHA40 = re.compile(r"[0-9a-f]{40}")
@@ -62,7 +62,7 @@ PUBLIC_INPUT = b"worker-pool disposable portable checkpoint v1"
 TEST_REPOSITORY = "example/hosted-continuity-rehearsal"
 EXIT_AFTER_CHECKPOINT = 73
 CAPSULE_KEYS = {"schema", "source_sha", "rules_sha", "run_id", "run_attempt",
-                "producer_host", "producer_runner", "task_id", "old_generation", "old_attempt",
+                "producer_boot_sha256", "producer_runner", "task_id", "old_generation", "old_attempt",
                 "artifact", "artifact_sha256", "database", "database_sha256"}
 CORR = "hosted-continuity-rehearsal"
 
@@ -118,6 +118,24 @@ def runner_identity(value: object) -> str:
     return value
 
 
+def boot_identity(ctx: dict) -> str:
+    """Bind a kernel boot to this GitHub run without exporting its raw identity."""
+    try:
+        raw = Path("/proc/sys/kernel/random/boot_id").read_bytes()
+    except OSError:
+        raise RehearsalError("boot_identity_unavailable") from None
+    require(re.fullmatch(rb"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\n", raw)
+            is not None and raw != b"00000000-0000-0000-0000-000000000000\n",
+            "boot_identity_invalid")
+    return digest(canonical([MAGIC, ctx["source_sha"], ctx["run_id"], ctx["run_attempt"],
+                             raw.decode("ascii").strip()]))
+
+
+def require_distinct_executor(capsule: dict, runner: str, boot: str) -> None:
+    require(capsule["producer_runner"] != runner
+            and capsule["producer_boot_sha256"] != boot, "distinct_executor_required")
+
+
 def decode_capsule(encoded: str, expected_digest: str, context: dict) -> dict:
     require(isinstance(encoded, str) and 0 < len(encoded) <= MAX_ENCODED,
             "encoded_capsule_size")
@@ -143,8 +161,8 @@ def decode_capsule(encoded: str, expected_digest: str, context: dict) -> dict:
             value["rules_sha"] == RULES_SHA, "source_identity_invalid")
     require(type(value["old_generation"]) is int and
             value["old_generation"] == 1, "source_generation_invalid")
-    require(isinstance(value["producer_host"], str) and
-            re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value["producer_host"]) is not None,
+    require(isinstance(value["producer_boot_sha256"], str) and
+            SHA64.fullmatch(value["producer_boot_sha256"]) is not None,
             "producer_identity_invalid")
     runner_identity(value["producer_runner"])
     require(isinstance(value["old_attempt"], str) and
@@ -337,6 +355,7 @@ def checkpoint_writer(ctx: dict) -> None:
 
 def produce(ctx: dict) -> dict:
     producer_runner = runner_identity(os.environ.get("RUNNER_NAME"))
+    producer_boot = boot_identity(ctx)
     root = work_path(ctx)
     root.mkdir(parents=True, exist_ok=False)
     result = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "writer"],
@@ -366,7 +385,7 @@ def produce(ctx: dict) -> dict:
         db.execute("VACUUM INTO ?", (str(root / "checkpoint.db"),))
     raw_db = (root / "checkpoint.db").read_bytes()
     artifact = strict_json((root / "stage-one.json").read_bytes())
-    capsule = dict(ctx, schema=MAGIC, producer_host=socket.gethostname(),
+    capsule = dict(ctx, schema=MAGIC, producer_boot_sha256=producer_boot,
                    producer_runner=producer_runner, task_id=metadata["task_id"], old_generation=metadata["old_generation"],
                    old_attempt=metadata["old_attempt"], artifact=artifact,
                    artifact_sha256=digest(canonical(artifact)),
@@ -378,7 +397,7 @@ def produce(ctx: dict) -> dict:
     return dict(ctx, phase="produce", capsule_sha256=sha,
                 process_interruption_verified=True, source_lease_released=True,
                 capsule_bytes=len(encoded), producer_runner=producer_runner,
-                producer_container_hostname=socket.gethostname(),
+                producer_boot_sha256=producer_boot,
                 product_data_used=False, live_failover_verified=False)
 
 
@@ -388,8 +407,8 @@ def resume(ctx: dict) -> dict:
     sha = os.environ.get("REHEARSAL_CAPSULE_SHA256", "")
     capsule = decode_capsule(encoded, sha, ctx)
     receiver_runner = runner_identity(os.environ.get("RUNNER_NAME"))
-    require(capsule["producer_host"] != socket.gethostname() and
-            capsule["producer_runner"] != receiver_runner, "distinct_executor_required")
+    receiver_boot = boot_identity(ctx)
+    require_distinct_executor(capsule, receiver_runner, receiver_boot)
     root = work_path(ctx)
     require(not root.exists(), "receiver_workspace_not_fresh")
     root.mkdir(parents=True)
@@ -467,8 +486,8 @@ def resume(ctx: dict) -> dict:
     require(created is False and repeated["task_id"] == tid, "task_replay_duplicated")
     return dict(ctx, phase="resume", capsule_sha256=sha,
                 producer_runner=capsule["producer_runner"], receiver_runner=receiver_runner,
-                producer_container_hostname=capsule["producer_host"],
-                receiver_container_hostname=socket.gethostname(),
+                producer_boot_sha256=capsule["producer_boot_sha256"],
+                receiver_boot_sha256=receiver_boot,
                 checkpoint_resume_verified=True, stale_generation_rejected=True,
                 checkpoint_replay_verified=True, task_replay_verified=True,
                 final_state=independently_read["state"], product_data_used=False,

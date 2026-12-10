@@ -19,10 +19,6 @@ jobs:
       github.event.pull_request.user.login == 'ericson-j-santos' &&
       github.actor == 'ericson-j-santos'
     runs-on: ubuntu-24.04
-    container:
-      image: python:3.12.15-bookworm
-      volumes:
-        - /workspace
     timeout-minutes: 6
     outputs:
       capsule: ${{ steps.proof.outputs.capsule }}
@@ -45,10 +41,21 @@ jobs:
           ref: a430688c499077f5472841560f224c40766b0b78
           path: .rehearsal-rules
           persist-credentials: false
+      - name: Set up pinned native Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.15'
+      - name: Reserve empty canonical workspace on this runner
+        shell: bash
+        run: |
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test ! -e /workspace && test ! -L /workspace
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" -- /workspace
+          test -d /workspace && test ! -L /workspace && test -O /workspace
       - name: Governed producer, interruption and checkpoint
         id: proof
         env:
-          # Trust only this mounted source for the governed step.
+          # Trust only this job checkout for the governed step.
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: safe.directory
           GIT_CONFIG_VALUE_0: ${{ github.workspace }}
@@ -57,10 +64,6 @@ jobs:
   resume:
     needs: produce
     runs-on: ubuntu-24.04
-    container:
-      image: python:3.12.15-bookworm
-      volumes:
-        - /workspace
     timeout-minutes: 6
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -82,9 +85,20 @@ jobs:
           ref: a430688c499077f5472841560f224c40766b0b78
           path: .rehearsal-rules
           persist-credentials: false
+      - name: Set up pinned native Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.15'
+      - name: Reserve empty canonical workspace on this runner
+        shell: bash
+        run: |
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test ! -e /workspace && test ! -L /workspace
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" -- /workspace
+          test -d /workspace && test ! -L /workspace && test -O /workspace
       - name: Governed independent resume and stale-generation rejection
         env:
-          # Trust only this mounted source for the governed step.
+          # Trust only this job checkout for the governed step.
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: safe.directory
           GIT_CONFIG_VALUE_0: ${{ github.workspace }}
