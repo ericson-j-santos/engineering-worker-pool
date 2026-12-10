@@ -94,7 +94,9 @@ def test_repair_prompt_includes_failure_context_without_solution_fallback(monkey
 def test_model_pulled_matches_strict_provider_inventory():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text()
-    assert f"ollama pull {worker.MODEL}" in workflow
+    native = (root / "scripts/ci_native_ollama.sh").read_text()
+    assert "bash scripts/ci_native_ollama.sh start" in workflow
+    assert f'"$bin" pull {worker.MODEL}' in native
     assert worker.MODEL == "qwen2.5-coder:1.5b"
 
 
