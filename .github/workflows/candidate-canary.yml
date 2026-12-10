@@ -146,8 +146,65 @@ jobs:
             rmdir "$CANARY_STATE_DIR"
           fi
 
+      - name: Preserve sanitized evidence in job logs for PR 67
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.number == 67
+        shell: python
+        run: |
+          import base64, hashlib, json, os, re
+          from pathlib import Path
+
+          def check(ok):
+              if not ok:
+                  raise SystemExit("CANARY_EVIDENCE_INVALID")
+
+          head = os.environ["EXPECTED_SHA"]
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+          check(re.fullmatch(r"[0-9a-f]{40}", head) and
+                all(re.fullmatch(r"[0-9]+", n) for n in (run, attempt)))
+          path = Path("artifacts/candidate-canary/evidence.json")
+          check(path.is_file() and not any(p.is_symlink() for p in (path, *path.parents)))
+          check(0 < path.stat().st_size <= 4096)
+          raw = path.read_bytes()
+          check(0 < len(raw) <= 4096)
+          data = json.loads(raw)
+          check(isinstance(data, dict) and data.get("secrets_exposed") is False)
+          result = data.get("result")
+          common = {"result", "cutover_ready", "physical_runtime_validated",
+                    "production_touched", "secrets_exposed"}
+          check(all(data.get(k) is False for k in common - {"result"}))
+          if result == "WORKER_POOL_CANDIDATE_HOSTED_NATIVE_CANARY_PASSED":
+              flags = {"native_loopback_verified", "authenticated_reqsys_consumer_e2e",
+                       "negative_auth_control", "replay_idempotent",
+                       "independent_sqlite_readback", "isolated_lane_disabled"}
+              false_flags = {"container_image_built", "candidate_image_digest_attested_on_desktop",
+                             "rollback_rehearsal_passed", "live_database_modified"}
+              check(set(data) == common | flags | false_flags |
+                    {"environment", "worker_pool_sha", "reqsys_sha", "contract_version",
+                     "application_version", "correlation_id", "worker_count", "task_count"})
+              check(all(data[k] is True for k in flags) and
+                    all(data[k] is False for k in false_flags))
+              check(data["worker_pool_sha"] == head and
+                    data["reqsys_sha"] == os.environ["REQSYS_SHA"] and
+                    data["correlation_id"] == f"canary-{run}-{attempt}" and
+                    data["environment"] == "github-hosted-disposable" and
+                    data["contract_version"] == "v1" and data["application_version"] == "1.4.0" and
+                    type(data["worker_count"]) is int and data["worker_count"] == 0 and
+                    type(data["task_count"]) is int and data["task_count"] == 1)
+          else:
+              check(result == "WORKER_POOL_CANDIDATE_HOSTED_NATIVE_CANARY_BLOCKED" and
+                    set(data) == common | {"reason"} and
+                    isinstance(data["reason"], str) and
+                    re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", data["reason"]))
+          print(f"CANARY_EVIDENCE_V1_BEGIN {head} {run} {attempt} "
+                f"{hashlib.sha256(raw).hexdigest()} {len(raw)}")
+          encoded = base64.b64encode(raw).decode("ascii")
+          for i in range(0, len(encoded), 96):
+              print("CANARY_EVIDENCE_V1_DATA " + encoded[i:i+96])
+          print("CANARY_EVIDENCE_V1_END")
+
       - name: Publish sanitized canary evidence
-        if: always()
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.number != 67)
         uses: actions/upload-artifact@v7
         with:
           name: workerpool-candidate-canary-${{ github.run_id }}-${{ github.run_attempt }}

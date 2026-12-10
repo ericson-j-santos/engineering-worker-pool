@@ -42,7 +42,7 @@ jobs:
         github.event.comment.body == '/worker validate'
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 45
     env:
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -135,24 +135,9 @@ jobs:
 
       - name: Start local-only coding model
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 3
+        timeout-minutes: 10
         shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/pull_local_model_image.py
-          docker run -d --pull=never --name worker-pool-local-code -p 127.0.0.1:11434:11434 \
-            -e OLLAMA_NO_CLOUD=1 \
-            ollama/ollama:0.34.3@sha256:7ab595e4ead391f6818c7215297781282babe0701f6d9a9f8862ac591360a58b
-          ready=false
-          for attempt in {1..30}; do
-            if curl --max-time 2 --fail --silent http://127.0.0.1:11434/api/tags >/dev/null; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          test "$ready" = true
-          docker exec worker-pool-local-code ollama pull qwen2.5-coder:1.5b
+        run: bash scripts/ci_native_ollama.sh start
 
       - name: Execute governed queue to local-code E2E
         id: code_e2e
@@ -162,13 +147,9 @@ jobs:
 
       - name: Select local model for structured repair
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 3
+        timeout-minutes: 8
         shell: bash
-        run: |
-          set -euo pipefail
-          docker exec worker-pool-local-code ollama stop qwen2.5-coder:1.5b
-          docker exec worker-pool-local-code ollama rm qwen2.5-coder:1.5b
-          docker exec worker-pool-local-code ollama pull qwen2.5-coder:7b
+        run: bash scripts/ci_native_ollama.sh select-structured
 
       - name: Real GitHub evidence to native local Qwen7B E2E (read-only)
         id: rag_e2e
@@ -198,10 +179,9 @@ jobs:
 
       - name: Remove disposable local model
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        timeout-minutes: 2
         shell: bash
-        run: |
-          docker rm -f worker-pool-local-code >/dev/null 2>&1 || true
-          test -z "$(docker ps -aq --filter name=^/worker-pool-local-code$)"
+        run: bash scripts/ci_native_ollama.sh cleanup
 
       - name: Preserve SHA-bound E2E evidence in job logs (no artifact storage)
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
