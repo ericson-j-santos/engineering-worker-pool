@@ -126,13 +126,16 @@ def test_ci_identity_guard_does_not_run_commands(monkeypatch, capsys):
     assert capsys.readouterr().out == "IMAGE_PREPARATION_BLOCKED ci_identity\n"
 
 
-def test_ci_uses_verified_digest_before_starting_same_container():
-    path = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-    content = path.read_text()
-    assert content.index("python scripts/pull_local_model_image.py") < content.index("docker run -d")
-    assert "--pull=never" in content
-    assert image.IMAGE in content
-    assert "OLLAMA_NO_CLOUD=1" in content
+def test_ci_verifies_native_release_before_extracting_and_starting():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/ci.yml").read_text()
+    script = (root / "scripts/ci_native_ollama.sh").read_text()
+    assert "bash scripts/ci_native_ollama.sh start" in workflow
+    assert "docker run" not in workflow and "pull_local_model_image.py" not in workflow
+    assert "checksum=e83a089fd0cd2f79ee2933cca2085846a2065f497adbc6467c402177c68423f9" in script
+    assert script.index("sha256sum --check --status") < script.index("tar --zstd --extract")
+    assert script.index("tar --zstd --extract") < script.index('nohup "$bin" serve')
+    assert "OLLAMA_NO_CLOUD=1" in script
 
 
 def test_public_pull_uses_fresh_config_without_runner_credentials(monkeypatch, tmp_path):

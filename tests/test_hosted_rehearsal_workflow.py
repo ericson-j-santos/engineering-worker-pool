@@ -124,11 +124,25 @@ class HostedWorkflowTests(unittest.TestCase):
                          "${{ needs.produce.outputs.capsule_sha256 }}")
         for phase, job in jobs.items():
             commands = [s["run"] for s in job["steps"] if "run" in s]
-            self.assertEqual(commands, [f"python -B scripts/hosted_rehearsal.py run-{phase}"])
+            self.assertEqual(commands[-1], f"python -B scripts/hosted_rehearsal.py run-{phase}")
 
     def assert_canonical_job(self, job):
-        self.assertEqual(job["container"], {
-            "image": "python:3.12.15-bookworm", "volumes": ["/workspace"]})
+        self.assertNotIn("container", job)
+        self.assertNotIn("services", job)
+        provisioning = [step for step in job["steps"]
+                        if step.get("name") == "Reserve empty canonical workspace on this runner"]
+        self.assertEqual(len(provisioning), 1)
+        self.assertEqual(provisioning[0]["shell"], "bash")
+        self.assertEqual(provisioning[0]["run"].splitlines(), [
+            'test "${RUNNER_ENVIRONMENT:-}" = github-hosted',
+            'test ! -e /workspace && test ! -L /workspace',
+            'sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" -- /workspace',
+            'test -d /workspace && test ! -L /workspace && test -O /workspace',
+        ])
+        setup = [step for step in job["steps"]
+                 if step.get("uses", "").startswith("actions/setup-python@")]
+        self.assertEqual(len(setup), 1)
+        self.assertEqual(setup[0]["with"]["python-version"], "3.12.15")
         for key, value in (
             ("PYTHONDONTWRITEBYTECODE", "1"),
             ("REQSYS_WORKSPACE_ROOT", "/workspace"),
@@ -136,8 +150,8 @@ class HostedWorkflowTests(unittest.TestCase):
         ):
             self.assertEqual(job["env"][key], value)
         governed = [step for step in job["steps"] if "run" in step]
-        self.assertEqual(len(governed), 1)
-        self.assertEqual(governed[0]["env"], TRUST)
+        self.assertEqual(len(governed), 2)
+        self.assertEqual(governed[-1]["env"], TRUST)
         rules = [step for step in job["steps"]
                  if step.get("with", {}).get("repository") ==
                  "ericson-j-santos/chatgpt-operational-rules"]
@@ -155,12 +169,12 @@ class HostedWorkflowTests(unittest.TestCase):
                           "trust-key", "trust-wildcard", "trust-path",
                           "rules-sha", "rules-path"):
                 job = copy.deepcopy(self.workflow["jobs"][phase])
-                step = next(s for s in job["steps"] if "run" in s)
+                step = job["steps"][-1]
                 rules = next(s for s in job["steps"]
                              if s.get("with", {}).get("repository") ==
                              "ericson-j-santos/chatgpt-operational-rules")
                 if fault == "container":
-                    job["container"]["volumes"] = ["/tmp"]
+                    job["container"] = {"image": "python:3.12.15-bookworm"}
                 elif fault == "root":
                     job["env"]["REQSYS_WORKSPACE_ROOT"] = "/tmp"
                 elif fault == "state":

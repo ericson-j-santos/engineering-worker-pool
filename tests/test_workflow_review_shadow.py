@@ -39,3 +39,11 @@ class Cases(unittest.TestCase):
     def test_unknown_or_incomplete(self):
         self.assertEqual(classify([], (P,)), "manual")
         self.assertEqual(verdict(new=None), "manual")
+
+    def test_unchanged_utf8_outside_step_name_is_allowed(self):
+        old = A.replace(b'name: Canary', 'name: Canary · sample'.encode())
+        new = old.replace(b'Check ReqSys', b'Verify ReqSys')
+        self.assertEqual(verdict(old=old, new=new), 'metadata-only')
+        self.assertEqual(verdict(old=old, new=new.replace('·'.encode(), '–'.encode())), 'manual')
+        self.assertEqual(verdict(old=old, new=new.replace('·'.encode(), b'\xff')), 'manual')
+        self.assertEqual(verdict(old=old, new=new.replace(b'Verify ReqSys', 'Verificação ReqSys'.encode())), 'manual')

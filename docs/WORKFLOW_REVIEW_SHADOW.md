@@ -6,3 +6,5 @@
 - `metadata-only` é classificação, não aprovação, check obrigatório ou permissão de merge. Não executar código do candidato, escrever no GitHub nem diminuir proteções.
 - Execute os testes com Python 3.12 e PyYAML 6.0.2: `python -B -m unittest discover -s tests -p test_workflow_review_shadow.py` na raiz do repositório.
 - A eventual promoção exige publicar a política e o validador em referência protegida, vincular as evidências à base/head, exigir CI aplicável e revisar os resultados do piloto antes de ativar escrita/merge.
+
+- Conteúdo UTF-8 já existente pode ficar intacto. Os novos nomes continuam limitados a texto literal ASCII; mudanças no restante do arquivo e bytes UTF-8 inválidos ficam fora do piloto.

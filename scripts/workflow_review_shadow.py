@@ -9,7 +9,7 @@ RESERVED = {b"true", b"false", b"null", b"yes", b"no", b"on", b"off", b"y", b"n"
 
 
 def step_name_lines(raw):
-    root = yaml.compose(raw, Loader=yaml.SafeLoader)
+    root = yaml.compose(raw.decode("utf-8", errors="strict"), Loader=yaml.SafeLoader)
     seen = set()
 
     def audit(node):
@@ -55,7 +55,7 @@ def classify(files, allowed_paths):
     for path, status, old, new in files:
         if status != "modified" or path not in allowed_paths or not PATH.fullmatch(path):
             return "manual"
-        if any(type(b) is not bytes or len(b) > 65536 or not b.isascii()
+        if any(type(b) is not bytes or len(b) > 65536
                or b"\r" in b or b"\x00" in b for b in (old, new)):
             return "manual"
         x, y = old.splitlines(keepends=True), new.splitlines(keepends=True)
