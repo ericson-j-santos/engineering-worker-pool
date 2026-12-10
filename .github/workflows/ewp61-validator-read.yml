@@ -1,0 +1,92 @@
+name: EWP61 protected identity receipt
+run-name: EWP61 identity ${{ inputs.dispatch_key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      dispatch_key:
+        description: SHA-256 idempotency key; never authorization
+        required: true
+        type: string
+      expected_sha:
+        description: Exact authorized head of this protected ref
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      DISPATCH_KEY: ${{ inputs.dispatch_key }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      REPOSITORY: ${{ github.repository }}
+      REPOSITORY_ID: ${{ github.repository_id }}
+      OWNER_ID: ${{ github.repository_owner_id }}
+      ACTOR: ${{ github.actor }}
+      ACTOR_ID: ${{ github.actor_id }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      EVENT: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      SHA: ${{ github.sha }}
+      WORKFLOW_REF: ${{ github.workflow_ref }}
+      WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Reject unqualified identity before Environment review
+        shell: python
+        run: |
+          import os
+          import re
+
+          REPOSITORY = "ericson-j-santos/engineering-worker-pool"
+          TARGET_REF = "refs/heads/feat/issue-61-pre-pr-cas-validator-20261108"
+          WORKFLOW = "ewp61-validator-read.yml"
+          BOT_LOGIN = "github-actions[bot]"
+          BOT_ID = "41898282"
+          env = os.environ
+          sha = env.get("SHA", "")
+          checks = (
+              bool(re.fullmatch(r"[0-9a-f]{64}", env.get("DISPATCH_KEY", ""))),
+              bool(re.fullmatch(r"[0-9a-f]{40}", sha)),
+              env.get("EXPECTED_SHA") == sha,
+              env.get("REPOSITORY") == REPOSITORY,
+              env.get("REPOSITORY_ID") == "1384155635",
+              env.get("OWNER_ID") == "60470500",
+              env.get("ACTOR") == BOT_LOGIN,
+              env.get("ACTOR_ID") == BOT_ID,
+              env.get("TRIGGERING_ACTOR") == BOT_LOGIN,
+              env.get("EVENT") == "workflow_dispatch",
+              env.get("REF") == TARGET_REF,
+              env.get("WORKFLOW_REF")
+              == f"{REPOSITORY}/.github/workflows/{WORKFLOW}@{TARGET_REF}",
+              env.get("WORKFLOW_SHA") == sha,
+              env.get("ATTEMPT") == "1",
+          )
+          if not all(checks):
+              raise SystemExit("PROTECTED_IDENTITY_NOT_QUALIFIED")
+          print("PROTECTED_IDENTITY_CONTEXT_VERIFIED")
+
+  protected_identity:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment:
+      name: ewp61-validator-read-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      EWP61_OIDC_AUDIENCE: ewp61:protected-ingress:28785694978
+    steps:
+      - name: Checkout exact authorized candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - name: Verify immutable OIDC identity and signature
+        run: node scripts/ewp61_oidc_verifier.mjs
