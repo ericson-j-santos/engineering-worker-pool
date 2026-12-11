@@ -115,3 +115,13 @@ segue pendente: estabelecer o controlador, ler a aprovação e o HEAD da PR
 por fonte autenticada, fixar a versão revisada do disparador e verificar um
 token real e efêmero sob autorização separada. Não usar este predicado como
 única prova nem aceitar os dados do controlador do payload do chamador.
+
+### Verificação criptográfica isolada
+
+A etapa de revisão agora valida a assinatura RS256 com a versão de `jose`
+fixada no lockfile antes de comparar a identidade. O resolvedor de chave e
+os dados de autorização continuam sendo dependências de confiança do
+controlador, nunca entradas HTTP. Foram 43 testes locais, com chaves RSA
+de laboratório e sem OIDC do GitHub, incluindo rejeição de chave errada,
+algoritmo incorreto, token vencido e candidato divergente. O módulo não é
+importado pelo broker ativo e o workflow continua desabilitado.
