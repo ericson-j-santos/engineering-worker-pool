@@ -1,0 +1,16 @@
+name: Issue 62 DEV admission review (disabled)
+
+# Separate dispatcher under review. Do not enable in this change.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  disabled:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Refuse execution
+        run: exit 1
