@@ -97,3 +97,21 @@ original não aceita o ref desta PR; não foi afrouxado nem conectado. Não
 enviar credenciais, não usar o OIDC de outro teste, e não despachar via
 `workflow_dispatch` enquanto o arquivo estiver ausente da branch padrão.
 Este registro não prova OIDC nem autoriza execução.
+
+## Qualificação offline da identidade
+
+O predicado isolado em `services/continuity_identity/review/` não é importado
+pelo broker. Recebe somente claims já verificados e informações obtidas por
+um controlador independente. Verifica escopo DEV, repositório, ref e arquivo
+exatos, execução/tentativa, identidade técnica e validade. Compara o SHA do
+workflow com o SHA autorizado para o disparador e, separadamente, o SHA
+autorizado da #67 com aquele observado pelo controlador. Não autentica JWT,
+não emite recibo, não lê CAS e não altera o runner. A documentação de
+[claims do GitHub](https://docs.github.com/en/actions/reference/security/oidc)
+distingue o SHA do workflow das referências de workflows reutilizáveis.
+
+Resultado local: 32 testes com dados sintéticos. A qualificação operacional
+segue pendente: estabelecer o controlador, ler a aprovação e o HEAD da PR
+por fonte autenticada, fixar a versão revisada do disparador e verificar um
+token real e efêmero sob autorização separada. Não usar este predicado como
+única prova nem aceitar os dados do controlador do payload do chamador.
