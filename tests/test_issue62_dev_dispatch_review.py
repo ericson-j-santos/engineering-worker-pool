@@ -12,6 +12,7 @@ def test_dispatch_review_does_not_admit_resource_access_or_execution():
     assert doc["jobs"] == {
         "disabled": {
             "if": "${{ false }}",
+            "environment": "ewp62-cas-read-dev",
             "runs-on": "ubuntu-24.04",
             "timeout-minutes": "1",
             "steps": [{"name": "Refuse execution", "run": "exit 1"}],

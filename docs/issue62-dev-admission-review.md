@@ -72,3 +72,28 @@ de proteção DEV dedicada como mudança administrativa separada, nunca usar
 o ambiente #61 por conveniência. Só depois qualificar o OIDC com evidência
 de leitura e validar o contrato do recibo, sem grant nem execução física
 na etapa de revisão. A autorização anterior não é transferível ao novo SHA.
+
+## Vínculo registrado no código (11/12/2026)
+
+O [Environment `ewp62-cas-read-dev`](https://github.com/ericson-j-santos/engineering-worker-pool/settings/environments/30428456015/edit)
+foi criado separadamente e relido no GitHub: aprovação obrigatória,
+autoaprovação e bypass administrativo desabilitados, apenas a branch
+`review/issue62-dev-admission-disabled-20261211`, sem tags, segredos ou variáveis.
+O workflow de revisão agora referencia esse ambiente; o job continua com
+`if: ${{ false }}`, sem checkout, token OIDC ou acesso ao CAS.
+
+Identidades distintas para a revisão de ativação:
+
+| Vínculo | Valor esperado |
+| --- | --- |
+| Repositório do disparador | `ericson-j-santos/engineering-worker-pool`, ID `1384155635` |
+| Ref e arquivo | `refs/heads/review/issue62-dev-admission-disabled-20261211`, `.github/workflows/issue62-dev-admission-review.yml` |
+| Ambiente | `ewp62-cas-read-dev`, ID observado `30428456015` |
+| Candidato testado em CI, ainda não admitido em DEV | PR #67, `92e62bf19b7eb5544a26d256506e8f1ad97d7c83` |
+
+Ainda falta fixar o SHA aprovado do disparador e acertar a composição do
+broker para vincular essa identidade e o candidato separadamente. O emissor
+original não aceita o ref desta PR; não foi afrouxado nem conectado. Não
+enviar credenciais, não usar o OIDC de outro teste, e não despachar via
+`workflow_dispatch` enquanto o arquivo estiver ausente da branch padrão.
+Este registro não prova OIDC nem autoriza execução.

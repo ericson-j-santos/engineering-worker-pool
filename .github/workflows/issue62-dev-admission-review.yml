@@ -9,6 +9,7 @@ permissions: {}
 jobs:
   disabled:
     if: ${{ false }}
+    environment: ewp62-cas-read-dev
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
