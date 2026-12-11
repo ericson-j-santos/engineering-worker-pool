@@ -125,3 +125,20 @@ controlador, nunca entradas HTTP. Foram 43 testes locais, com chaves RSA
 de laboratório e sem OIDC do GitHub, incluindo rejeição de chave errada,
 algoritmo incorreto, token vencido e candidato divergente. O módulo não é
 importado pelo broker ativo e o workflow continua desabilitado.
+
+## Prova independente da aprovação e execução
+
+O verificador de leitura separa o produtor técnico `github-actions[bot]`
+do revisor obrigatório. Exige execução bem-sucedida, primeira tentativa,
+ID, branch, arquivo e SHA exatos, e aprovação única para o Environment
+30428456015. A fonte de aprovação é o [histórico oficial da execução](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run),
+não o chat nem o resultado de CI. O job offline 150120134222 não tem essa
+aprovação. Foram 19 testes sintéticos; nenhum disparo foi feito.
+
+Para a checagem real, a topologia proposta é produtor dedicado na main
+seguido de receptor isolado na branch DEV já permitida. Reusar o padrão
+segregado da #61, jamais o disparador de escopo fixo da #61. O produtor deve
+ter alvo fixo, SHA confirmado, reconciliação e dedupe antes do POST; somente
+o receptor protegido pode pedir token para audiência de diagnóstico, não
+a audiência do broker. Publicar na main e dar escrita de Actions ao produtor
+exige revisão separada: até lá não há bootstrap apto nem token real.
