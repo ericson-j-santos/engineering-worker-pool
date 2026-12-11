@@ -146,8 +146,8 @@ jobs:
             rmdir "$CANARY_STATE_DIR"
           fi
 
-      - name: Preserve sanitized evidence in job logs for PR 67
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.number == 67
+      - name: Preserve sanitized evidence in job logs for zero-storage CI validation
+        if: always() && github.event_name == 'pull_request' && (github.event.pull_request.number == 67 || github.head_ref == 'fix/hosted-ci-native-only-20261210')
         shell: python
         run: |
           import base64, hashlib, json, os, re
@@ -204,7 +204,7 @@ jobs:
           print("CANARY_EVIDENCE_V1_END")
 
       - name: Publish sanitized canary evidence
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.number != 67)
+        if: always() && (github.event_name != 'pull_request' || (github.event.pull_request.number != 67 && github.head_ref != 'fix/hosted-ci-native-only-20261210'))
         uses: actions/upload-artifact@v7
         with:
           name: workerpool-candidate-canary-${{ github.run_id }}-${{ github.run_attempt }}
