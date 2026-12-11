@@ -36,3 +36,39 @@ de uma composição com o roteador que não faz parte deste rascunho.
 
 Se qualquer condição faltar, a rota continua desligada. Testes com chaves
 e portas de laboratório não são autorização técnica nem validação física.
+
+
+## Revisão de vínculo DEV (11/12/2026)
+
+**Resultado: não apto para ativação.** Escopo revisado: PR #71
+`56a2bb4757d0a35bbab145a9fbb990086b58205b`, PR #67 `92e62bf19b7eb5544a26d256506e8f1ad97d7c83`.
+
+- O [readback do Environment 28785694978](https://github.com/ericson-j-santos/engineering-worker-pool/issues/62#issuecomment-7298191459)
+  identificou `ewp61-validator-read-dev`, restrito à branch EWP #61,
+  com revisor obrigatório, sem autoaprovação nem bypass. É evidência
+  histórica, não confirmação atual de um ambiente #62. Não reaproveitar
+  esse Environment ampliando a restrição. A interface consultada nesta
+  revisão não retornou a política atual dos Environments. Não inferir que
+  um Environment #62 existe, está protegido ou não existe.
+- A #71 é um registro de revisão com job desabilitado. O arquivo da #67
+  não declara `environment` nem solicita OIDC. O emissor aceita só o
+  `workflow_ref` do arquivo antigo na branch da #67 e a primeira
+  tentativa manual. Portanto, publicar a #71 não cria vínculo com DEV,
+  não qualifica OIDC e não torna o disparo antigo elegível.
+- Fixar separadamente a identidade do disparador revisado (repositório/ID,
+  evento, ref, arquivo, SHA do workflow, execução/tentativa e Environment
+  protegido) e o SHA imutável do código candidato #67. O disparador e o
+  candidato podem ter SHAs distintos; não confundir os dois nem aceitar
+  substituição do candidato pelo payload manual. O emissor deve validar
+  as duas referências antes de emitir. O consumidor atual usa
+  `EWP_CHECKED_OUT_SHA` como `source_sha`: qualquer mudança dessa
+  semântica exige verificar o contrato ponta a ponta e rejeitar trocas
+  de candidato, workflow, run ou tentativa. Não ampliar a lista por padrão.
+
+**Condição para aprovar a próxima etapa:** comprovar em leitura autenticada
+um Environment existente e adequado à #62 (nome e ID, regras atuais,
+branch autorizada e revisor independente). Se não houver, tratar a criação
+de proteção DEV dedicada como mudança administrativa separada, nunca usar
+o ambiente #61 por conveniência. Só depois qualificar o OIDC com evidência
+de leitura e validar o contrato do recibo, sem grant nem execução física
+na etapa de revisão. A autorização anterior não é transferível ao novo SHA.
