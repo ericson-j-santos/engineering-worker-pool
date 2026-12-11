@@ -85,6 +85,17 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix services/continuity_identity
       - name: Verify private identity admission controls
         run: node --test services/continuity_identity/identity.test.mjs
+      - name: Verify Issue 62 review identity without OIDC or CAS
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.number == 71 &&
+          github.event.pull_request.head.ref == 'review/issue62-dev-admission-disabled-20261211'
+        run: >-
+          node --test
+          services/continuity_identity/review/issue62-dispatch-identity.test.mjs
+          services/continuity_identity/review/issue62-verify-review-token.test.mjs
+          services/continuity_identity/review/issue62-probe-readback.test.mjs
       - name: Verify fail-closed governed merge policy
         run: node --test tests/test_governed_auto_merge.cjs
 
