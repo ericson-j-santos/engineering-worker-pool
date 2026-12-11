@@ -65,7 +65,7 @@ class GitHubFixture:
         self.dispatches = 0
         self.timeout = False
         self.apply_after_timeout = False
-        self.bootstrap_runs = [{"id": 900, "display_title": f"EWP62 bootstrap {KEY}"}]
+        self.bootstrap_runs = [{"id": 900, "run_number": 2, "display_title": f"EWP62 bootstrap {KEY}"}]
 
     def read_ref(self):
         return self.ref
@@ -112,7 +112,7 @@ def test_timeout_without_receipt_blocks_without_retry():
 
 def test_later_bootstrap_after_uncertain_effect_never_dispatches_again():
     github = GitHubFixture()
-    github.bootstrap_runs.append({"id": 899, "display_title": f"EWP62 bootstrap {KEY}"})
+    github.bootstrap_runs.append({"id": 899, "run_number": 1, "display_title": f"EWP62 bootstrap {KEY}"})
     with pytest.raises(Blocked, match="prior_bootstrap_unresolved_no_retry"):
         dispatch_once(context(), github, sleep=lambda _: None)
     assert github.dispatches == 0
@@ -172,6 +172,9 @@ def test_documented_2026_dispatch_response_and_readback():
                              "html_url": f"https://github.com/{REPOSITORY}/actions/runs/123"}
             if "/git/ref/" in url:
                 return 200, {"object": {"sha": SHA}}
+            if "/ewp62-oidc-bootstrap.yml/runs" in url:
+                row = {"id": 900, "run_number": 2, "display_title": f"EWP62 bootstrap {KEY}"}
+                return 200, {"workflow_runs": [row], "total_count": 1}
             return 200, {"workflow_runs": deepcopy(self.runs), "total_count": len(self.runs)}
 
     github = ApiFixture()
@@ -235,7 +238,7 @@ def test_http_200_without_independent_readback_blocks():
 def test_failed_previous_bootstrap_cannot_be_replayed_as_success():
     github = GitHubFixture()
     github.runs = [receipt()]
-    github.bootstrap_runs.append({"id": 899, "display_title": f"EWP62 bootstrap {KEY}",
+    github.bootstrap_runs.append({"id": 899, "run_number": 1, "display_title": f"EWP62 bootstrap {KEY}",
                                   "status": "completed", "conclusion": "failure"})
     with pytest.raises(Blocked, match="prior_bootstrap_unresolved_no_retry"):
         dispatch_once(context(), github, sleep=lambda _: None)
@@ -257,3 +260,22 @@ def test_incomplete_history_is_not_proof_of_absence(method, data):
     github.request = lambda *args: (200, data)
     with pytest.raises(Blocked, match="run_history_unverified"):
         getattr(github, method)()
+
+def test_newer_queued_invocation_does_not_block_current_dispatch():
+    github = GitHubFixture()
+    github.bootstrap_runs.append({"id": 901, "run_number": 3, "status": "queued",
+                                  "display_title": f"EWP62 bootstrap {KEY}"})
+    assert dispatch_once(context(), github, sleep=lambda _: None) == ("created", 123)
+    github.bootstrap_runs[0].update(status="completed", conclusion="success")
+    assert dispatch_once(context(CURRENT_RUN_ID="901"), github, sleep=lambda _: None) == ("reconciled", 123)
+    assert github.dispatches == 1
+
+
+@pytest.mark.parametrize("number", [None, True, 0, 2])
+def test_ambiguous_bootstrap_order_never_dispatches(number):
+    github = GitHubFixture()
+    github.bootstrap_runs.append({"id": 901, "run_number": number,
+                                  "display_title": f"EWP62 bootstrap {KEY}"})
+    with pytest.raises(Blocked, match="bootstrap_order_unverified"):
+        dispatch_once(context(), github, sleep=lambda _: None)
+    assert github.dispatches == 0

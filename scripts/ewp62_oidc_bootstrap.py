@@ -96,11 +96,16 @@ def dispatch_once(env: dict[str, str], github, *, sleep=time.sleep) -> tuple[str
     key, expected_sha, current_run_id = validate_context(env)
     require(github.read_ref() == expected_sha, "authorized_sha_drift")
     existing = reconcile(github, key=key, expected_sha=expected_sha)
-    prior_bootstraps = [
+    lineage = [
         run for run in github.read_bootstrap_runs()
         if run.get("display_title") == f"EWP62 bootstrap {key}"
-        and run.get("id") != current_run_id
     ]
+    current = [run for run in lineage if run.get("id") == current_run_id]
+    numbers = [run.get("run_number") for run in lineage]
+    require(len(current) == 1 and all(type(n) is int and n > 0 for n in numbers)
+            and len(set(numbers)) == len(numbers), "bootstrap_order_unverified")
+    current_number = current[0]["run_number"]
+    prior_bootstraps = [run for run in lineage if run["run_number"] < current_number]
     require(len(prior_bootstraps) <= 1, "duplicate_bootstrap_run")
     if prior_bootstraps:
         require(existing is not None, "prior_bootstrap_unresolved_no_retry")
