@@ -47,3 +47,13 @@ def test_workflow_does_not_expose_secret_or_trust_boolean_attestations():
     assert "EWP_SESSION_LAUNCH_OK" not in env
     assert "EWP_HANDLER_ATTESTED" not in env
     assert "secrets." not in PATH.read_text(encoding="utf-8")
+
+
+def test_cas_admission_uses_independent_trust_key_and_precedes_continuation():
+    job = workflow()["jobs"]["continuation"]
+    env = job["env"]
+    assert env["EWP_CAS_SIGNER_PUBLIC_KEY_B64"] == "${{ vars.EWP_CAS_SIGNER_PUBLIC_KEY_B64 }}"
+    commands = [step["run"] for step in job["steps"] if "run" in step]
+    assert commands.index("python -B scripts/issue62_cas_read_admission.py") < commands.index(
+        "python -B scripts/issue62_continuation_gate.py"
+    )

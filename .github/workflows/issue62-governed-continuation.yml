@@ -53,7 +53,8 @@ jobs:
       # This checkout pins workflow code, never an untrusted task source SHA.
       # The task base SHA is checked independently against canonical API state.
       EWP_CHECKED_OUT_SHA: ${{ github.sha }}
-      # Only a broker-verified receipt is allowed; no token enters the job.
+      # Public trust key provisioned independently of the receipt; no CAS token enters the job.
+      EWP_CAS_SIGNER_PUBLIC_KEY_B64: ${{ vars.EWP_CAS_SIGNER_PUBLIC_KEY_B64 }}
       EWP_CAS_GRANT_FILE: ${{ vars.EWP_CAS_GRANT_FILE }}
       EWP_CAS_EXPECTED_HOST: DESKTOP-PDQK954
     steps:
