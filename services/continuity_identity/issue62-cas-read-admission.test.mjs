@@ -64,3 +64,38 @@ test('technical bot login accepted only when both sources bind it',async t=>{con
 test('loss of authority before publication leaves reservation pending, no retry',async t=>{const f=fixture(t),signer=f.ports.signer.sign;f.ports.signer.sign=m=>{const sig=signer(m);f.scope.lease_fence=2;return sig;};const h=f.make();assert.ok((await h(request())).status>=400);assert.ok((await h(request())).status>=400);assert.equal(f.counts().signs,1);assert.equal(f.db.prepare("SELECT count(*) AS n FROM receipt WHERE state='committed'").get().n,0);});
 
 test('unqualified JWT never reaches the protected controller',async t=>{const f=fixture(t);let reads=0;const original=f.ports.resolveScope;f.ports.resolveScope=async c=>{reads++;return original(c);};const h=f.make();f.claims.repository='other/repo';assert.equal((await h(request())).status,403);f.claims.repository=REPO;f.claims.environment='production';assert.equal((await h(request())).status,403);assert.equal(reads,0);assert.equal(f.counts().reserves,0);});
+
+test('broker defaults to closed without consulting legacy identity', async () => {
+  const {createHandler} = await import('./index.mjs');
+  let calls = 0;
+  const h = createHandler({verify: async () => {calls++; throw Error('unexpected');}});
+  assert.equal((await h(request())).status, 404);
+  assert.equal(calls, 0);
+  assert.equal((await h(request('/health'))).status, 200);
+});
+test('broker delegates isolated GET and validates replay without legacy bootstrap', async t => {
+  const {createHandler} = await import('./index.mjs');
+  const f = fixture(t);
+  let legacy = 0;
+  let audiences = [];
+  const verify = f.ports.verify;
+  f.ports.verify = (token, audience) => {audiences.push(audience); return verify(token);};
+  const h = createHandler({
+    issue62CasReadPorts: f.ports,
+    verify: async () => {legacy++; throw Error('unauthorized');},
+  });
+  assert.equal((await h(request(PATH, 'POST'))).status, 404);
+  assert.equal((await h(request(PATH + '?extra=1'))).status, 404);
+  assert.equal((await h(request('/health'))).status, 200);
+  const a = await h(request());
+  const b = await h(request());
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.deepEqual(await a.json(), await b.json());
+  assert.deepEqual(audiences, [AUDIENCE, AUDIENCE]);
+  assert.equal(f.counts().signs, 1);
+  assert.ok(f.counts().independentReads >= 2);
+  assert.equal(legacy, 0);
+  assert.equal((await h(request('/bootstrap', 'POST', 'Bearer legacy.fixture.token'))).status, 401);
+  assert.equal(legacy, 1);
+});
