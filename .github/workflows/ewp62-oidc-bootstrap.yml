@@ -1,0 +1,43 @@
+name: EWP62 protected ingress bootstrap
+run-name: EWP62 bootstrap 9b3e01f7d4e29c845c743250629e0096ae74cd73507d7fa6c61ca59fcf641d29
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ewp62-isolated-oidc-one-shot
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1384155635' && github.actor_id == '60470500' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      CURRENT_REPOSITORY: ${{ github.repository }}
+      CURRENT_REPOSITORY_ID: ${{ github.repository_id }}
+      CURRENT_OWNER_ID: ${{ github.repository_owner_id }}
+      CURRENT_ACTOR: ${{ github.actor }}
+      CURRENT_ACTOR_ID: ${{ github.actor_id }}
+      CURRENT_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      CURRENT_EVENT: ${{ github.event_name }}
+      CURRENT_REF: ${{ github.ref }}
+      CURRENT_SHA: ${{ github.sha }}
+      CURRENT_WORKFLOW_REF: ${{ github.workflow_ref }}
+      CURRENT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CURRENT_ATTEMPT: ${{ github.run_attempt }}
+      CURRENT_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Checkout exact bootstrap
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Dispatch once through the repository GITHUB_TOKEN
+        run: python scripts/ewp62_oidc_bootstrap.py
