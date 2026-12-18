@@ -7,14 +7,19 @@ Scope: `app/repair_admission.py`, `tests/test_repair_admission.py`, this spec.
   idempotency_key and segregated requester/builder/validator identities.
 - Free text, unknown fields, divergent base SHA, non-DEV environment and
   non-segregated identities (including the signer) are rejected fail-closed.
-- Admission emits a signed, verifiable, single-use receipt binding identity,
-  operation, SHA, artifact hash, environment, expiry, exclusive reservation
-  (max_in_flight=1, fencing required) and policy. Signing key is injected by
-  the protected environment at runtime; never in Git, logs or requests.
-- Replay and concurrent admission for the same idempotency key are rejected;
-  tampered or expired receipts fail verification.
+- Asymmetric signature (Ed25519): the private key exists only in the
+  protected signer on the host; verification uses the public key alone, so
+  a verifier cannot forge a receipt. No key material in Git, logs or
+  requests; tests generate ephemeral pairs in runtime.
+- Durable reservation store on disk, outside the repository: one atomically
+  created record per idempotency key (O_CREAT|O_EXCL, fsync, readback), so
+  replay and concurrent admission stay rejected across restarts/processes.
+- Receipt validity is capped at five minutes: admission rejects a longer
+  TTL and verification rejects an overlong or expired window.
+- The receipt binds identity, operation, SHA, artifact hash, environment,
+  expiry, exclusive reservation (max_in_flight=1, fencing required) and
+  policy; tampered receipts fail verification.
 - No Builder/Validator dispatch, merge, deploy or physical execution in this
   change. The TODO-75 pilot artifact (desktop-pc24x7-runtime commit
   289344c14f6ae8436232d44752b87afffc92736d) crosses this flow once the
-  protected signer on the host is bound to this operation and a durable
-  receipt store replaces the in-memory reference store.
+  protected signer on the host is bound to this operation.
