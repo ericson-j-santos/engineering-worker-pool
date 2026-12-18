@@ -1,0 +1,9 @@
+{
+  "mode": "shadow",
+  "repositories": {
+    "ericson-j-santos/engineering-worker-pool": {
+      "base": "main",
+      "allowed_paths": [".github/workflows/candidate-canary.yml"]
+    }
+  }
+}
