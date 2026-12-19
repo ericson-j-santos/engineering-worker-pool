@@ -1,0 +1,62 @@
+name: Install personal agent (954)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type INSTALAR to confirm installation on the 954"
+        required: true
+        type: string
+      modelo:
+        description: "Local Ollama model"
+        required: true
+        default: "qwen2.5:7b"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-agent-954
+  cancel-in-progress: false
+
+jobs:
+  install:
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 30
+    steps:
+      - name: Fail closed without typed confirmation
+        shell: pwsh
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          MODELO: ${{ inputs.modelo }}
+        run: |
+          if ($env:CONFIRM -ne "INSTALAR") {
+            Write-Error "confirmation_required"; exit 2
+          }
+          if ($env:MODELO -notmatch '^[A-Za-z0-9._:/-]+$') {
+            Write-Error "invalid_model"; exit 2
+          }
+
+      - uses: actions/checkout@v4
+
+      - name: Install agent with sandbox and local model
+        shell: pwsh
+        env:
+          MODELO: ${{ inputs.modelo }}
+        run: |
+          .\scripts\954\install-agent.ps1 -Modelo $env:MODELO
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish public evidence only
+        shell: pwsh
+        env:
+          MODELO: ${{ inputs.modelo }}
+        run: |
+          @(
+            "### Personal agent installed on 954"
+            "- host: $env:COMPUTERNAME"
+            "- model: $env:MODELO (local, via Ollama)"
+            "- sandbox: enabled"
+            "- next: pair one channel and review agent/memoria-inicial.md"
+          ) >> $env:GITHUB_STEP_SUMMARY
