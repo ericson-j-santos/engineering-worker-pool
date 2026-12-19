@@ -26,11 +26,22 @@ case "${1:-}" in
     mkdir -m 700 -- "$root"
     printf 'CI_NATIVE_OLLAMA_ROOT=%s\n' "$root" >>"$GITHUB_ENV"
     mkdir -m 700 -- "$root/models" "$root/home" "$root/dist"
-    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-      --connect-timeout 15 --max-time 240 \
-      -o "$root/ollama.tar.zst" \
-      "https://github.com/ollama/ollama/releases/download/v$version/ollama-linux-amd64.tar.zst"
-    printf '%s  %s\n' "$checksum" "$root/ollama.tar.zst" | sha256sum --check --status
+    # Bounded retry for transient network failures; the pinned checksum is
+    # verified on every attempt and the step still fails closed after 3.
+    downloaded=0
+    for attempt in 1 2 3; do
+      if curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+           --connect-timeout 15 --max-time 240 \
+           -o "$root/ollama.tar.zst" \
+           "https://github.com/ollama/ollama/releases/download/v$version/ollama-linux-amd64.tar.zst" &&
+         printf '%s  %s\n' "$checksum" "$root/ollama.tar.zst" | sha256sum --check --status; then
+        downloaded=1
+        break
+      fi
+      rm -f -- "$root/ollama.tar.zst"
+      sleep $((attempt * 5))
+    done
+    [[ "$downloaded" == 1 ]]
     tar --zstd --extract --file "$root/ollama.tar.zst" --directory "$root/dist" --no-same-owner
     rm -- "$root/ollama.tar.zst"
     [[ -x "$bin" && ! -L "$bin" ]]
@@ -43,7 +54,16 @@ case "${1:-}" in
          python -c 'import json,sys; raise SystemExit(json.load(sys.stdin).get("version") != sys.argv[1])' "$version" <<<"$version_json"; then
         printf '%s\n' "$start" >"$root/start"
         printf 'OLLAMA_HOST=%s\nOLLAMA_NO_CLOUD=1\n' "$OLLAMA_HOST" >>"$GITHUB_ENV"
-        "$bin" pull qwen2.5-coder:1.5b
+        # Same bounded retry for the model pull; fail closed after 3 attempts.
+        pulled=0
+        for attempt in 1 2 3; do
+          if "$bin" pull qwen2.5-coder:1.5b; then
+            pulled=1
+            break
+          fi
+          sleep $((attempt * 5))
+        done
+        [[ "$pulled" == 1 ]]
         exit 0
       fi
       kill -0 "$pid" 2>/dev/null || break
