@@ -24,3 +24,19 @@ so both phases coexist in `repair.apply.v1`.
 Acceptance on the host, not only CI: installer idempotent, another
 local account cannot read blob/store, replay rejected after service
 and machine restart, receipt verified with the public key only.
+
+Segregated identities (approved 2026-12-19): signer-954 on the dedicated
+ReqSysSigner account (only private-key reader), builder-954 on a new
+ReqSysBuilder account with an exclusive worktree and no read access to
+key, stores, inbox, public key or the validator directory,
+validator-954 on a new ReqSysValidator account with its own checkout
+and public-key-only access, requester-todo-global as the controller
+process with only the runner account writing the signer inbox. The
+provisioning in scripts/954/install-signer.ps1 is idempotent, denies
+interactive logon and administrative privilege to the segregated
+accounts, rebuilds every ACL from the declared matrix (no broad-group
+grants), and verifies accounts, ACLs and runtime denials after install.
+The timed physical sequence and the typed receipt-request template live
+in docs/runbook-todo75-954.md and
+docs/todo75-receipt-request.template.json. Merge, installation dispatch
+and receipt issuance each need fresh authorization.
