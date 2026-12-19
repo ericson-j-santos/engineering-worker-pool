@@ -19,7 +19,8 @@ def build() -> dict:
     installed = json.loads((SERVICE / "node_modules/jose/package.json").read_text())
     if expected["version"] != "6.2.13" or installed["version"] != expected["version"]:
         raise RuntimeError("dependency_pin_mismatch")
-    candidates = [SERVICE / "index.mjs", SERVICE / "package.json",
+    candidates = [SERVICE / "index.mjs", SERVICE / "issue62-cas-read-admission.mjs",
+                  SERVICE / "package.json",
                   SERVICE / "node_modules/jose/package.json",
                   SERVICE / "node_modules/jose/LICENSE.md"]
     candidates += sorted((SERVICE / "node_modules/jose/dist").rglob("*.js"))

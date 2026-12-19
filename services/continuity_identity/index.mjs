@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createIssue62CasReadAdmission, PATH as ISSUE62_CAS_PATH } from "./issue62-cas-read-admission.mjs";
 
 export const ISSUER = "https://token.actions.githubusercontent.com";
 export const AUDIENCE = "urn:engineering-worker-pool:continuity:v1";
@@ -207,14 +208,18 @@ async function boundedJson(request) {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 export function createHandler({ verify = verifiedGithubToken,
+  issue62CasReadPorts = null,
   shas = () => (process.env.EWP_ALLOWED_SHAS || "").split(",").filter(Boolean),
   verifySource = verifiedCurrentMainSha,
   configuration = () => validatedRuntimeConfiguration(process.env.EWP_RUNTIME_CONFIG_JSON || ""),
   now = () => Date.now() / 1000,
   observeRejection = code => console.warn("EWP_OIDC_ADMISSION_REJECTED code=" + code)
 } = {}) {
+  // Deployment default is closed. Only a trusted composition root can inject ports.
+  const issue62 = issue62CasReadPorts === null ? null : createIssue62CasReadAdmission(issue62CasReadPorts);
   return async request => {
     const url = new URL(request.url);
+    if (issue62 && url.pathname === ISSUE62_CAS_PATH) return issue62(request);
     if (url.pathname === "/health" && request.method === "GET" && !url.search) {
       return response(200, { service: "continuity-identity", version: 1 });
     }
