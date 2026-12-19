@@ -42,3 +42,13 @@ commit: confirmar que o repositório `desktop-pc24x7-runtime` está
 selecionado na instalação do app/runner do 954 e que o runner está
 registrado nesse repositório; sem isso, nenhum comando local resolve, e
 não se deve colar token pessoal na máquina para contornar.
+
+## Identidades e runbook
+
+Identidades aprovadas em 19/12/2026: `signer-954`/`ReqSysSigner`,
+`builder-954`/`ReqSysBuilder`, `validator-954`/`ReqSysValidator` e
+`requester-todo-global` (no host, só a conta do runner escreve no inbox
+do signer). A reserva nasce imediatamente antes da solicitação do
+recibo, por causa do lease de 30 minutos. Sequência cronometrada
+completa em `docs/runbook-todo75-954.md`; payload tipado em
+`docs/todo75-receipt-request.template.json`.
