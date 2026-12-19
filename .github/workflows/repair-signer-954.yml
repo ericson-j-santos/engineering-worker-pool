@@ -1,0 +1,137 @@
+name: Repair signer (954)
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Target repository (owner/name)"
+        required: true
+        type: string
+      issue:
+        description: "Issue/TODO number"
+        required: true
+        type: number
+      base_sha:
+        description: "Full 40-char base SHA"
+        required: true
+        type: string
+      artifact_sha256:
+        description: "Artifact SHA-256 (64 hex)"
+        required: true
+        type: string
+      correlation_id:
+        description: "Correlation id"
+        required: true
+        type: string
+      idempotency_key:
+        description: "Stable idempotency key"
+        required: true
+        type: string
+      requester_id:
+        description: "Requester identity"
+        required: true
+        type: string
+      builder_id:
+        description: "Builder identity"
+        required: true
+        type: string
+      validator_id:
+        description: "Validator identity"
+        required: true
+        type: string
+      ttl_seconds:
+        description: "Receipt TTL seconds (max 300)"
+        required: true
+        default: 300
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repair-signer-954
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: [self-hosted, windows, reqsys-signer-954]
+    timeout-minutes: 10
+    env:
+      SIGNER_ROOT: C:\ProgramData\ReqSysSigner
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail closed without signer installation
+        shell: pwsh
+        run: |
+          foreach ($p in @("$env:SIGNER_ROOT\store", "$env:SIGNER_ROOT\public\signer.pub.pem", "$env:SIGNER_ROOT\inbox", "$env:SIGNER_ROOT\outbox")) {
+            if (-not (Test-Path $p)) { Write-Error "signer_not_installed:$p"; exit 2 }
+          }
+          if ([int]"${{ inputs.ttl_seconds }}" -gt 300 -or [int]"${{ inputs.ttl_seconds }}" -le 0) {
+            Write-Error "repair_ttl_invalid"; exit 2
+          }
+
+      - name: Write typed request to signer inbox
+        shell: pwsh
+        env:
+          REQ_REPOSITORY: ${{ inputs.repository }}
+          REQ_ISSUE: ${{ inputs.issue }}
+          REQ_BASE_SHA: ${{ inputs.base_sha }}
+          REQ_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+          REQ_CORRELATION_ID: ${{ inputs.correlation_id }}
+          REQ_IDEMPOTENCY_KEY: ${{ inputs.idempotency_key }}
+          REQ_REQUESTER_ID: ${{ inputs.requester_id }}
+          REQ_BUILDER_ID: ${{ inputs.builder_id }}
+          REQ_VALIDATOR_ID: ${{ inputs.validator_id }}
+          REQ_TTL: ${{ inputs.ttl_seconds }}
+        run: |
+          $request = [ordered]@{
+            repository = $env:REQ_REPOSITORY
+            issue = [int]$env:REQ_ISSUE
+            base_sha = $env:REQ_BASE_SHA
+            artifact_sha256 = $env:REQ_ARTIFACT_SHA256
+            correlation_id = $env:REQ_CORRELATION_ID
+            idempotency_key = $env:REQ_IDEMPOTENCY_KEY
+            requester_id = $env:REQ_REQUESTER_ID
+            builder_id = $env:REQ_BUILDER_ID
+            validator_id = $env:REQ_VALIDATOR_ID
+            ttl_seconds = [int]$env:REQ_TTL
+          }
+          $name = [guid]::NewGuid().ToString("N")
+          $request | ConvertTo-Json | Set-Content -Encoding utf8 "$env:SIGNER_ROOT\inbox\$name.json"
+          "REQUEST_NAME=$name" >> $env:GITHUB_ENV
+
+      - name: Invoke signer task under dedicated account
+        shell: pwsh
+        run: |
+          schtasks /run /tn "ReqSysRepairSigner" | Out-Null
+          $deadline = (Get-Date).AddMinutes(5)
+          $evidence = "$env:SIGNER_ROOT\outbox\$env:REQUEST_NAME.evidence.json"
+          $blocked = "$env:SIGNER_ROOT\outbox\$env:REQUEST_NAME.blocked.txt"
+          while ((Get-Date) -lt $deadline) {
+            if (Test-Path $evidence) { break }
+            if (Test-Path $blocked) {
+              Write-Error (Get-Content $blocked -Raw); exit 2
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not (Test-Path $evidence)) { Write-Error "signer_timeout"; exit 2 }
+          Copy-Item $evidence "$env:RUNNER_TEMP\evidence.json"
+
+      - name: Publish public evidence only
+        shell: pwsh
+        run: |
+          $e = Get-Content "$env:RUNNER_TEMP\evidence.json" -Raw | ConvertFrom-Json
+          if ($e.verification -ne "verified_with_public_key") { Write-Error "verification_failed"; exit 2 }
+          @(
+            "### Repair receipt issued"
+            "- correlation_id: $($e.correlation_id)"
+            "- receipt_sha256: $($e.receipt_sha256)"
+            "- verification: $($e.verification)"
+          ) >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repair-receipt-evidence
+          path: ${{ runner.temp }}/evidence.json
+          retention-days: 30
