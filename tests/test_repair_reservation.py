@@ -95,7 +95,82 @@ def main():
                 public_key=key.public_key(), store=store,
                 now=NOW + timedelta(minutes=6)),
             "repair_receipt_expired")
-    print("7 reservation tests passed")
+        # Receipt from another reservation does not release this one.
+        req3 = {**REQ, "correlation_id": "todo75-pilot-3",
+                "idempotency_key": "todo75-reserve-3"}
+        req4 = {**REQ, "correlation_id": "todo75-pilot-4",
+                "idempotency_key": "todo75-reserve-4"}
+        reserve_without_release(req3, expected_base_sha=BASE,
+                                store=store, now=NOW)
+        reserve_without_release(req4, expected_base_sha=BASE,
+                                store=store, now=NOW)
+        receipt4 = admit_repair(req4, expected_base_sha=BASE,
+                                signer_id="signer", private_key=key,
+                                store=FileReceiptStore(Path(tmp) / "receipts"),
+                                now=NOW)
+        expect_blocked(
+            lambda: release_with_receipt(
+                req3["idempotency_key"], receipt4,
+                public_key=key.public_key(), store=store, now=NOW),
+            "repair_reservation_receipt_binding_invalid")
+        assert store.read(req3["idempotency_key"])["state"] == STATE_WAITING
+        # Superseded reservation: lease expires, new generation reserves,
+        # the old receipt no longer releases it.
+        req5 = {**REQ, "correlation_id": "todo75-pilot-5",
+                "idempotency_key": "todo75-reserve-5"}
+        old = reserve_without_release(req5, expected_base_sha=BASE,
+                                      store=store, now=NOW,
+                                      lease=timedelta(minutes=1))
+        receipt5 = admit_repair(req5, expected_base_sha=BASE,
+                                signer_id="signer", private_key=key,
+                                store=FileReceiptStore(Path(tmp) / "receipts"),
+                                now=NOW)
+        later = NOW + timedelta(minutes=2)
+        fresh = reserve_without_release(req5, expected_base_sha=BASE,
+                                        store=store, now=later)
+        assert fresh["generation"] == old["generation"] + 1
+        assert fresh["fencing_token"] != old["fencing_token"]
+        assert fresh["state"] == STATE_WAITING
+        expect_blocked(
+            lambda: release_with_receipt(
+                req5["idempotency_key"], receipt5,
+                public_key=key.public_key(), store=store, now=later),
+            "repair_reservation_receipt_binding_invalid")
+        assert store.read(req5["idempotency_key"])["state"] == STATE_WAITING
+        # Concurrency: separate store instances (as separate processes
+        # would open) racing with the same valid receipt release once.
+        import threading
+        req6 = {**REQ, "correlation_id": "todo75-pilot-6",
+                "idempotency_key": "todo75-reserve-6"}
+        reserve_without_release(req6, expected_base_sha=BASE,
+                                store=store, now=NOW)
+        receipt6 = admit_repair(req6, expected_base_sha=BASE,
+                                signer_id="signer", private_key=key,
+                                store=FileReceiptStore(Path(tmp) / "receipts"),
+                                now=NOW)
+        outcomes = []
+
+        def attempt():
+            own = ReservationStore(Path(tmp) / "dev-isolated")
+            try:
+                release_with_receipt(req6["idempotency_key"], receipt6,
+                                     public_key=key.public_key(),
+                                     store=own, now=NOW)
+                outcomes.append("released")
+            except AdmissionBlocked as exc:
+                outcomes.append(str(exc))
+
+        threads = [threading.Thread(target=attempt) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert outcomes.count("released") == 1, outcomes
+        assert outcomes.count("repair_reservation_not_waiting") == 7, outcomes
+        released_items = [i for i in store.builder_inbox()
+                          if i["idempotency_key"] == req6["idempotency_key"]]
+        assert len(released_items) == 1
+    print("11 reservation tests passed")
 
 
 if __name__ == "__main__":
