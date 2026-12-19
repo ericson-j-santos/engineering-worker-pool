@@ -1,7 +1,12 @@
 """Typed repair admission with an asymmetrically signed, fresh receipt.
 
-The protected signer on the host holds the Ed25519 private key; verifiers
-only ever receive the public key, so verification cannot forge a receipt.
+The protected signer on the host holds the private key; verifiers only
+ever receive the public key, so verification cannot forge a receipt. Two
+algorithms are admitted, declared in the signed receipt body: Ed25519 for
+the pilot phase (private key protected by DPAPI on the host, residual
+limit declared) and ECDSA P-256 with SHA-256 for the target phase (private
+key non-exportable in the host TPM). Unknown algorithms, and any mismatch
+between the declared algorithm and the key presented, fail closed.
 Reservations live in a durable on-disk store outside the repository, so
 replay stays rejected across restarts and processes. Receipts live at most
 five minutes. Without a fresh receipt, execution fails closed. No key
@@ -21,9 +26,14 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
+
+ALG_ED25519 = "ed25519"
+ALG_ECDSA_P256 = "ecdsa-p256-sha256"
 
 OPERATION = "repair.apply.v1"
 POLICY = "repair-admission-v2:max_in_flight=1,fencing_required,single_use,cost_zero,ttl_max_300s"
@@ -129,8 +139,40 @@ def _canonical(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _signer_algorithm(private_key: Any) -> str:
+    if isinstance(private_key, Ed25519PrivateKey):
+        return ALG_ED25519
+    if isinstance(private_key, ec.EllipticCurvePrivateKey) \
+            and isinstance(private_key.curve, ec.SECP256R1):
+        return ALG_ECDSA_P256
+    raise AdmissionBlocked("repair_signer_key_unavailable")
+
+
+def _verifier_algorithm(public_key: Any) -> str:
+    if isinstance(public_key, Ed25519PublicKey):
+        return ALG_ED25519
+    if isinstance(public_key, ec.EllipticCurvePublicKey) \
+            and isinstance(public_key.curve, ec.SECP256R1):
+        return ALG_ECDSA_P256
+    raise AdmissionBlocked("repair_verifier_key_invalid")
+
+
+def _sign(private_key: Any, algorithm: str, payload: bytes) -> bytes:
+    if algorithm == ALG_ED25519:
+        return private_key.sign(payload)
+    return private_key.sign(payload, ec.ECDSA(hashes.SHA256()))
+
+
+def _verify(public_key: Any, algorithm: str, signature: bytes,
+            payload: bytes) -> None:
+    if algorithm == ALG_ED25519:
+        public_key.verify(signature, payload)
+    else:
+        public_key.verify(signature, payload, ec.ECDSA(hashes.SHA256()))
+
+
 def admit_repair(request: Mapping[str, Any], *, expected_base_sha: str,
-                 signer_id: str, private_key: Ed25519PrivateKey,
+                 signer_id: str, private_key: Any,
                  store: ReceiptStore, now: datetime | None = None,
                  ttl: timedelta = MAX_TTL) -> dict[str, Any]:
     """Admit one typed repair and return its signed receipt (no dispatch).
@@ -138,8 +180,7 @@ def admit_repair(request: Mapping[str, Any], *, expected_base_sha: str,
     Only the protected signer calls this, with the private key that never
     leaves the host. A public key cannot sign and is rejected here.
     """
-    _require(isinstance(private_key, Ed25519PrivateKey),
-             "repair_signer_key_unavailable")
+    algorithm = _signer_algorithm(private_key)
     _require(type(signer_id) is str and bool(signer_id), "repair_signer_invalid")
     _require(timedelta(0) < ttl <= MAX_TTL, "repair_ttl_invalid")
     clock = now or datetime.now(timezone.utc)
@@ -162,6 +203,7 @@ def admit_repair(request: Mapping[str, Any], *, expected_base_sha: str,
         "idempotency_key": req["idempotency_key"],
         "requester_id": req["requester_id"], "builder_id": req["builder_id"],
         "validator_id": req["validator_id"], "signer_id": signer_id,
+        "signature_algorithm": algorithm,
         "policy": POLICY, "max_in_flight": 1, "fencing_required": True,
         "single_use": True, "cost_zero": True,
         "issued_at": clock.isoformat(),
@@ -169,23 +211,26 @@ def admit_repair(request: Mapping[str, Any], *, expected_base_sha: str,
         "builder_started": False, "validator_completed": False,
     }
     body["signature"] = base64.b64encode(
-        private_key.sign(_canonical(body))).decode()
+        _sign(private_key, algorithm, _canonical(body))).decode()
     return body
 
 
 def verify_receipt(receipt: Mapping[str, Any], *,
-                   public_key: Ed25519PublicKey,
+                   public_key: Any,
                    expected_base_sha: str, expected_artifact_sha256: str,
                    now: datetime | None = None) -> dict[str, Any]:
     """Verify with the public key only; fail closed otherwise."""
-    _require(isinstance(public_key, Ed25519PublicKey),
-             "repair_verifier_key_invalid")
+    key_algorithm = _verifier_algorithm(public_key)
     _require(type(receipt) is dict and type(receipt.get("signature")) is str,
              "repair_receipt_invalid")
     body = {k: v for k, v in receipt.items() if k != "signature"}
+    _require(body.get("signature_algorithm") in (ALG_ED25519, ALG_ECDSA_P256),
+             "repair_receipt_algorithm_unknown")
+    _require(body["signature_algorithm"] == key_algorithm,
+             "repair_receipt_algorithm_mismatch")
     try:
         signature = base64.b64decode(receipt["signature"], validate=True)
-        public_key.verify(signature, _canonical(body))
+        _verify(public_key, key_algorithm, signature, _canonical(body))
     except (ValueError, InvalidSignature):
         raise AdmissionBlocked("repair_receipt_signature_invalid") from None
     _require(body.get("operation") == OPERATION

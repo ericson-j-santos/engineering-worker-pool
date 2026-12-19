@@ -7,7 +7,14 @@ Scope: `app/repair_admission.py`, `tests/test_repair_admission.py`, this spec.
   idempotency_key and segregated requester/builder/validator identities.
 - Free text, unknown fields, divergent base SHA, non-DEV environment and
   non-segregated identities (including the signer) are rejected fail-closed.
-- Asymmetric signature (Ed25519): the private key exists only in the
+- Asymmetric signature, hybrid two-phase signer: Ed25519 for the pilot
+  phase (private key protected by DPAPI under the dedicated signer service
+  account on the host, residual limit declared: whoever compromises that
+  account can copy the private key) and ECDSA P-256 with SHA-256 for the
+  target phase (private key non-exportable in the host TPM). The receipt
+  body declares `signature_algorithm`; unknown algorithms and any mismatch
+  between the declared algorithm and the key presented are rejected
+  fail-closed, as are non-P-256 curves. The private key exists only in the
   protected signer on the host; verification uses the public key alone, so
   a verifier cannot forge a receipt. No key material in Git, logs or
   requests; tests generate ephemeral pairs in runtime.
